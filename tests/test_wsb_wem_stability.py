@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter
+import logging
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
@@ -141,6 +142,15 @@ async def setup_wem(tmp_path: Path) -> tuple[WemPages, WsbWebifCoordinator]:
     return api, coordinator
 
 
+@pytest.fixture
+def skip_recovery_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise request and data contracts without waiting for the clock."""
+    async def advance(_coordinator: WsbWebifCoordinator, _delay: int) -> None:
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(WsbWebifCoordinator, "_wait_for_export_render", advance)
+
+
 @pytest.mark.asyncio
 async def test_cached_routes_bypass_incomplete_navigation(tmp_path: Path) -> None:
     """Keep receiving fresh values when a menu omits its child links."""
@@ -175,6 +185,7 @@ async def test_cold_incomplete_info_does_not_follow_main_menu_links(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_one_partial_leaf_uses_one_saved_slot_for_fresh_data(tmp_path: Path) -> None:
     """Recover missing fields without polling the whole menu again."""
     api, coordinator = await setup_wem(tmp_path)
@@ -190,6 +201,7 @@ async def test_one_partial_leaf_uses_one_saved_slot_for_fresh_data(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_persistently_empty_pages_respect_budget_and_rediscover(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -270,6 +282,7 @@ async def test_firmware_change_in_cached_report_triggers_rediscovery(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_persistent_report_failure_does_not_replay_old_values(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -285,6 +298,7 @@ async def test_persistent_report_failure_does_not_replay_old_values(
     assert coordinator.data["electric_heater_1_operating_hours"] == 38
     assert "compressor_frequency_actual" not in coordinator.data
     assert "Wärmepumpe (2 missing)" in caplog.text
+    assert "navigation only=4" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -319,6 +333,7 @@ async def test_modbus_can_acquire_lock_between_wem_requests(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_three_incomplete_reports_recover_within_one_poll(tmp_path: Path) -> None:
     """Replay one missed response each for the three report groups lost at 18:31."""
     api, coordinator = await setup_wem(tmp_path)
@@ -368,6 +383,7 @@ async def test_transport_timeout_does_not_enter_cooldown_under_shared_lock(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_one_empty_poll_keeps_routes_and_retry_capacity(tmp_path: Path) -> None:
     """Recover all 26 readings if the same reports need retries next time."""
     api, coordinator = await setup_wem(tmp_path)
@@ -405,6 +421,7 @@ async def test_one_empty_poll_keeps_routes_and_retry_capacity(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("empty_responses", [2, 3])
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_e1_recovers_in_spare_slots(
     tmp_path: Path, empty_responses: int
 ) -> None:
@@ -435,6 +452,7 @@ async def test_e1_recovers_in_spare_slots(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("expiry_slot", [1, 7])
+@pytest.mark.usefixtures("skip_recovery_wait")
 async def test_session_replay_counts_towards_wire_limit(
     tmp_path: Path, expiry_slot: int
 ) -> None:
@@ -495,7 +513,13 @@ _HEADER_ONLY = "<html><body><p>WWP-CPU COM V5.2 Rev. 14</p></body></html>"
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("blank_seconds", "waits", "request_count", "available"),
-    [(0, [], 4, 26), (10, [12], 5, 26), (28, [12, 24], 6, 26), (90, [12, 24], 7, 0)],
+    [
+        (0, [], 4, 26),
+        (10, [12], 5, 26),
+        (28, [12, 24], 6, 26),
+        (150, [12, 24, 120], 7, 26),
+        (180, [12, 24, 120], 7, 0),
+    ],
 )
 async def test_timed_header_only_burst(
     tmp_path: Path,
@@ -557,6 +581,118 @@ async def test_timed_header_only_burst(
         await coordinator.async_refresh()
         assert wire == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
         assert coordinator.last_update_success and len(coordinator.data) == 26
+
+
+@pytest.mark.parametrize(
+    ("affected_reports", "blank_seconds"),
+    [
+        pytest.param(((HEAT_PUMP, "firmware header"),), 75, id="header-75s"),
+        pytest.param(((HEAT_PUMP, "navigation"),), 75, id="navigation-75s"),
+        pytest.param(((HEATING_CIRCUIT, "navigation"),), 75, id="circuit-75s"),
+        pytest.param(((HEATING_CIRCUIT, "partial report"),), 75, id="partial-75s"),
+        pytest.param(((HEAT_PUMP, "firmware header"),), 120, id="header-120s"),
+        pytest.param(((HEAT_PUMP, "navigation"),), 150, id="navigation-150s"),
+        pytest.param(((HEATING_CIRCUIT, "partial report"),), 150, id="partial-150s"),
+        pytest.param(
+            (
+                (PUMP, "navigation"),
+                (HEAT_PUMP, "firmware header"),
+                (HEATING_CIRCUIT, "partial report"),
+            ),
+            150,
+            id="three-reports-150s",
+        ),
+    ],
+)
+async def test_incomplete_reports_recover_within_one_poll(
+    tmp_path: Path,
+    affected_reports: tuple[tuple[str, str], ...],
+    blank_seconds: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Give partially or fully missing reports time to recover within one poll."""
+    pages = WemPages(asyncio.Lock())
+    populate_all_wem_reports(pages)
+    elapsed = 0
+    degraded = False
+    wire = []
+    waits = []
+    incomplete_pages = {
+        "firmware header": _HEADER_ONLY,
+        "navigation": pages.main_menu,
+        "partial report": info("AT Mittelwert", "7 °C"),
+    }
+    blank_report_by_path = {
+        report: incomplete_pages[reply_kind] for report, reply_kind in affected_reports
+    }
+
+    def serve(request: Request) -> Response:
+        nonlocal elapsed
+        assert request.method == "GET"
+        assert pages.lock.locked()
+        path = request.url.raw_path.decode("ascii")
+        wire.append(path)
+        elapsed += 1
+        if degraded and path in blank_report_by_path and elapsed <= blank_seconds:
+            return Response(200, text=blank_report_by_path[path])
+        return Response(200, text=pages.pages[path])
+
+    async def wait_for_render(delay: int) -> None:
+        nonlocal elapsed
+        async with pages.lock:
+            waits.append(delay)
+        elapsed += delay
+
+    api = WsbWebifConnection(
+        "example.invalid", "fixture", "fixture", request_delay=0, storage_path=tmp_path
+    )
+    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, pages.lock)
+    async with AsyncClient(
+        base_url="http://example.invalid", transport=MockTransport(serve)
+    ) as http:
+        api._client = http
+        await coordinator.async_refresh()
+        assert len(wire) == 7 and len(coordinator.data) == 26
+        wire.clear()
+        elapsed = 0
+        degraded = True
+        pages.pages[HEAT_PUMP] = pages.pages[HEAT_PUMP].replace("1.0 m³/h", "1.3 m³/h")
+        pages.pages[HEATING_CIRCUIT] = pages.pages[HEATING_CIRCUIT].replace(
+            "33 °C", "34 °C"
+        )
+
+        with (
+            caplog.at_level(logging.DEBUG, logger=WsbWebifCoordinator.__module__),
+            patch.object(coordinator, "_wait_for_export_render", new=wait_for_render),
+        ):
+            await coordinator.async_refresh()
+
+        assert coordinator.last_update_success and len(coordinator.data) == 26
+        assert coordinator.data["actual_flow_rate"] == 1.3
+        assert coordinator.data["reported_supply_temperature"] == 34
+        affected_paths = [report for report, _ in affected_reports]
+        assert wire[:4] == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
+        assert wire[4:] == (affected_paths * 3)[:3]
+        assert len(wire) == api.export_requests == 7
+        assert waits == [12, 24, 120]
+        assert elapsed == 163
+        diagnostics = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == WsbWebifCoordinator.__module__
+            and record.getMessage().startswith("WSB WEM report ")
+        ]
+        assert sum(" recovered " in message for message in diagnostics) == len(
+            affected_reports
+        )
+        assert all(
+            "fields missing" in message or " recovered " in message
+            for message in diagnostics
+        )
+        assert all(
+            "stack=" not in message and "example.invalid" not in message
+            for message in diagnostics
+        )
 
 
 def make_wsb_entry(host: str = "example.invalid") -> ConfigEntry:

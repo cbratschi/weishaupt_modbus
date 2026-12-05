@@ -1,7 +1,7 @@
 """Read optional WSB values that do not have a verified Modbus mapping."""
 
 import asyncio
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -54,7 +54,8 @@ _ROOT = "/settings_export.html"
 WSB_REQUEST_DELAY_SECONDS = 1.0
 _REQUEST_TIMEOUT = 10
 _MAX_EXPORT_REQUESTS = 7
-_RENDER_RECOVERY_DELAYS = (12, 24)
+# Save the last retry for longer periods of incomplete reports.
+_RENDER_RECOVERY_DELAYS = (12, 24, 120)
 _INFO_ROW_SELECTOR = "div.nav-link.browseobj"
 _EXPORT_LINK = re.compile(r"/settings_export\.html\?stack=[0-9a-fA-F,]+")
 _CONTROLLER_FIRMWARE = re.compile(r"\bWWP-CPU COM V(\d+\.\d+) Rev\.\s*(\d+)\b")
@@ -318,6 +319,19 @@ def _parse_info_value(field: WsbField, raw: str) -> int | float | str | None:
     return None
 
 
+def _incomplete_reply_kind(page: BeautifulSoup, has_values: bool) -> str:
+    """Describe an incomplete reply without logging controller content."""
+    if has_values:
+        return "partial report"
+    if page.select_one(_INFO_ROW_SELECTOR):
+        return "rows without usable fields"
+    if page.find("a", href=_EXPORT_LINK):
+        return "navigation only"
+    if _CONTROLLER_FIRMWARE.search(page.get_text(" ", strip=True)):
+        return "firmware header only"
+    return "no report content"
+
+
 def _hour_values(page: BeautifulSoup) -> dict[str, int | float | str]:
     return _info_values(page, _HEATER_COUNTERS)
 
@@ -556,6 +570,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             return {}
 
         api.export_requests = 0
+        started = self.hass.loop.time()
+        incomplete_replies: Counter[str] = Counter()
         firmware: str | None = None
         expected = {key: route.fields for key, route in self._routes.items()}
 
@@ -581,7 +597,9 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             if root is not None:
                 await self._restore_routes(firmware)
                 expected.update({key: route.fields for key, route in self._routes.items()})
-            await self._read_reports(get_page, root, values)
+            await self._read_reports(
+                get_page, root, values, incomplete_replies, started
+            )
         except _REPORT_FAILURES as err:
             # Further requests after a transport failure can wait through the
             # client's cooldown while holding the controller lock.
@@ -605,17 +623,25 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         if interruption:
             incomplete.append(interruption)
         detail = ", ".join(incomplete) or None
+        reply_detail = ""
+        if incomplete_replies:
+            counts = ", ".join(
+                f"{kind}={count}" for kind, count in sorted(incomplete_replies.items())
+            )
+            reply_detail = f". Incomplete HTTP 200 replies: {counts}"
         if not values:
             missing = f". {detail}" if detail else ""
             raise UpdateFailed(
                 f"No supported WSB fields in WEM export "
-                f"after {api.export_requests} export calls{missing}"
+                f"after {api.export_requests} export calls{missing}{reply_detail}"
             )
         if detail is not None and detail != self._last_partial_poll:
             _LOGGER.warning(
-                "Incomplete WSB WEM poll after %d export calls. %s",
+                "Incomplete WSB WEM poll after %d export calls. %s (%.1fs)%s",
                 api.export_requests,
                 detail,
+                self.hass.loop.time() - started,
+                reply_detail,
             )
         self._last_partial_poll = detail
         await self._save_routes(values)
@@ -634,6 +660,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         get_page: Callable[[str], Awaitable[BeautifulSoup]],
         root: BeautifulSoup | None,
         values: dict[str, int | float | str],
+        incomplete_replies: Counter[str],
+        started: float,
     ) -> None:
         """Read known pages and retry incomplete reports within the poll budget."""
         retry: list[
@@ -646,28 +674,32 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         delays = iter(_RENDER_RECOVERY_DELAYS)
 
         async def read_leaf(
+            key: tuple[str, str],
             path: str,
             parse: Callable[[BeautifulSoup], dict[str, int | float | str]],
             *,
-            known_route: bool,
+            known_fields: frozenset[str] | None,
         ) -> dict[str, int | float | str]:
             page = await get_page(path)
             current = parse(page)
-            api = self.api
-            if (
-                not current
-                and known_route
-                and api is not None
-                and api.export_requests < _MAX_EXPORT_REQUESTS
-                and page.find("a", href=_EXPORT_LINK) is None
-                and page.select_one(_INFO_ROW_SELECTOR) is None
-                and _CONTROLLER_FIRMWARE.search(page.get_text(" ", strip=True))
-                and (delay := next(delays, None)) is not None
-            ):
-                # A header-only reply can be transient.
-                # Wait outside the MCU lock so Modbus can keep polling.
-                _LOGGER.debug("Incomplete WEM export header; pausing for %ds", delay)
-                await self._wait_for_export_render(delay)
+            if known_fields and (missing := known_fields.difference(values, current)):
+                kind = _incomplete_reply_kind(page, bool(current))
+                incomplete_replies[kind] += 1
+                _LOGGER.debug(
+                    "WSB WEM report %s/%s returned %s with %d fields missing (%.1fs into poll)",
+                    *key,
+                    kind,
+                    len(missing),
+                    self.hass.loop.time() - started,
+                )
+                api = self.api
+                if (
+                    api is not None
+                    and api.export_requests < _MAX_EXPORT_REQUESTS
+                    and (delay := next(delays, None)) is not None
+                ):
+                    # Wait outside the controller lock so Modbus can keep polling.
+                    await self._wait_for_export_render(delay)
             return current
 
         for first, pages in _REPORT_PAGES:
@@ -694,7 +726,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     else:
                         continue
                     current = await read_leaf(
-                        path, parse, known_route=cached is not None
+                        key, path, parse, known_fields=cached.fields if cached else None
                     )
                 except ValueError as err:
                     self._routes.pop(key, None)
@@ -712,12 +744,6 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     )
                     values.update(current)
                 if cached is not None and not cached.fields <= current.keys():
-                    _LOGGER.debug(
-                        "WSB WEM page %s/%s omitted %d previously reported fields",
-                        first,
-                        second,
-                        len(cached.fields - current.keys()),
-                    )
                     retry.append((key, cached, parse))
 
         # Give each incomplete cached report a turn before retrying it again.
@@ -725,7 +751,9 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         while pending:
             key, cached, parse = pending.popleft()
             try:
-                current = await read_leaf(cached.path, parse, known_route=True)
+                current = await read_leaf(
+                    key, cached.path, parse, known_fields=cached.fields
+                )
             except _ExportBudgetExhausted:
                 break
             except ValueError as err:
@@ -741,6 +769,12 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
 
             if not cached.fields <= values.keys():
                 pending.append((key, cached, parse))
+            else:
+                _LOGGER.debug(
+                    "WSB WEM report %s/%s recovered (%.1fs into poll)",
+                    *key,
+                    self.hass.loop.time() - started,
+                )
 
         # A successful read replaces its route. Keep an empty route through
         # one poll so discovery cannot take the next poll's retry slots.
