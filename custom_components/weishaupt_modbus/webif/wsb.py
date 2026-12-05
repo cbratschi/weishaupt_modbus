@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 import logging
 import math
@@ -38,22 +38,24 @@ from homeassistant.const import (
     UnitOfTime,
     UnitOfVolumeFlowRate,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
 _ROOT = "/settings_export.html"
 WSB_REQUEST_DELAY_SECONDS = 1.0
 _REQUEST_TIMEOUT = 10
-_MAX_EXPORT_REQUESTS = 7
+_MAX_HTTP_REQUESTS = 7
 # Save the last retry for longer periods of incomplete reports.
 _RENDER_RECOVERY_DELAYS = (12, 24, 120)
 _INFO_ROW_SELECTOR = "div.nav-link.browseobj"
@@ -360,8 +362,8 @@ _REPORT_KEYS = frozenset(
 )
 
 
-class _ExportBudgetExhausted(WeishauptWebifError):
-    """No export requests remain in this poll."""
+class _HttpBudgetExhausted(WeishauptWebifError):
+    """No HTTP requests remain in this poll."""
 
 
 class _WemAuthenticationRequired(WeishauptWebifError):
@@ -394,22 +396,23 @@ def wsb_route_store(hass: HomeAssistant, entry_id: str) -> Store[_SavedRoutes]:
 
 
 class WsbWebifConnection(WebifConnection):
-    """Count WSB export GETs on the wire, including client replays."""
+    """Limit all WSB requests on the wire, including login and redirects."""
 
+    requests_sent = 0
     export_requests = 0
 
     async def _get_client(self) -> AsyncClient:
         client = await super()._get_client()
         hooks = client.event_hooks["request"]
-        if self._count_export not in hooks:
-            hooks.append(self._count_export)
+        if self._count_request not in hooks:
+            hooks.append(self._count_request)
         return client
 
-    async def _count_export(self, request: Request) -> None:
-        # A login may trigger another GET within a single library call.
+    async def _count_request(self, request: Request) -> None:
+        if self.requests_sent >= _MAX_HTTP_REQUESTS:
+            raise _HttpBudgetExhausted
+        self.requests_sent += 1
         if request.method == "GET" and request.url.path == _ROOT:
-            if self.export_requests >= _MAX_EXPORT_REQUESTS:
-                raise _ExportBudgetExhausted
             self.export_requests += 1
 
 
@@ -435,6 +438,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         self.api = api
         self.mcu_lock = mcu_lock
         self.controller_firmware: str | None = None
+        self.last_read_at: str | None = None
         self._routes: dict[tuple[str, str], _ReportRoute] = {}
         self._last_partial_poll: str | None = None
         self._shutdown_started = asyncio.Event()
@@ -569,7 +573,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         if api is None:
             return {}
 
-        api.export_requests = 0
+        api.requests_sent = api.export_requests = 0
         started = self.hass.loop.time()
         incomplete_replies: Counter[str] = Counter()
         firmware: str | None = None
@@ -577,8 +581,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
 
         async def get_page(path: str) -> BeautifulSoup:
             nonlocal firmware
-            if api.export_requests >= _MAX_EXPORT_REQUESTS:
-                raise _ExportBudgetExhausted
+            if api.requests_sent >= _MAX_HTTP_REQUESTS:
+                raise _HttpBudgetExhausted
             page = await self._get_page(path)
             if match := _CONTROLLER_FIRMWARE.search(page.get_text(" ", strip=True)):
                 firmware = f"WWP-CPU COM V{match[1]} R{match[2]}"
@@ -609,7 +613,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             if not values:
                 raise UpdateFailed(
                     f"WEM export unavailable ({interruption}) "
-                    f"after {api.export_requests} export calls"
+                    f"after {api.export_requests} export calls "
+                    f"({api.requests_sent} HTTP requests)"
                 ) from None
 
         if firmware is not None:
@@ -633,18 +638,22 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             missing = f". {detail}" if detail else ""
             raise UpdateFailed(
                 f"No supported WSB fields in WEM export "
-                f"after {api.export_requests} export calls{missing}{reply_detail}"
+                f"after {api.export_requests} export calls"
+                f"{missing}{reply_detail} ({api.requests_sent} HTTP requests)"
             )
         if detail is not None and detail != self._last_partial_poll:
             _LOGGER.warning(
-                "Incomplete WSB WEM poll after %d export calls. %s (%.1fs)%s",
+                "Incomplete WSB WEM poll after %d export calls. "
+                "%s (%.1fs)%s (%d HTTP requests)",
                 api.export_requests,
                 detail,
                 self.hass.loop.time() - started,
                 reply_detail,
+                api.requests_sent,
             )
         self._last_partial_poll = detail
         await self._save_routes(values)
+        self.last_read_at = dt_util.utcnow().isoformat()
         return values
 
     async def _wait_for_export_render(self, delay: int) -> None:
@@ -695,7 +704,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                 api = self.api
                 if (
                     api is not None
-                    and api.export_requests < _MAX_EXPORT_REQUESTS
+                    and api.requests_sent < _MAX_HTTP_REQUESTS
                     and (delay := next(delays, None)) is not None
                 ):
                     # Wait outside the controller lock so Modbus can keep polling.
@@ -754,7 +763,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                 current = await read_leaf(
                     key, cached.path, parse, known_fields=cached.fields
                 )
-            except _ExportBudgetExhausted:
+            except _HttpBudgetExhausted:
                 break
             except ValueError as err:
                 _LOGGER.debug(
@@ -786,7 +795,24 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     self._routes[key] = replace(cached, empty_polls=1)
 
 
-class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity):
+@dataclass(frozen=True)
+class _VerifiedReading(ExtraStoredData):
+    """Native value and source metadata saved by HA across restarts."""
+
+    value: int | float | str
+    verified_at: str
+    source: str
+
+    def as_dict(self) -> dict[str, int | float | str]:
+        """Serialize the last successful reading."""
+        return {
+            "value": self.value,
+            "verified_at": self.verified_at,
+            "source": self.source,
+        }
+
+
+class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, RestoreEntity):
     """A confirmed WEM field in its existing Weishaupt device group."""
 
     _attr_has_entity_name = True
@@ -800,6 +826,8 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity):
         """Set up the sensor and its historical identity."""
         super().__init__(coordinator)
         self.field = field
+        self._verified_reading: _VerifiedReading | None = None
+        self._source = sha256(entry.data[CONF.HOST].encode()).hexdigest()
         identity = entity_identity(entry)
         self._attr_unique_id = f"{identity}_{field.report}_{field.key}"
         self._attr_translation_key = f"{field.report}_{field.key}"
@@ -823,12 +851,79 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity):
             manufacturer="Weishaupt",
         )
 
+    async def async_added_to_hass(self) -> None:
+        """Restore the last valid value before the initial WEM poll."""
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            saved = extra.as_dict()
+            value = saved.get("value")
+            verified_at = saved.get("verified_at")
+            if (
+                saved.get("source") == self._source
+                and isinstance(verified_at, str)
+                and self._valid_confirmation_time(verified_at)
+                and self._valid_restored_value(value)
+            ):
+                self._verified_reading = _VerifiedReading(value, verified_at, self._source)
+        self._remember_current_reading()
+        await super().async_added_to_hass()
+
+    @staticmethod
+    def _valid_confirmation_time(value: str) -> bool:
+        try:
+            timestamp = datetime.fromisoformat(value)
+        except ValueError:
+            return False
+        return timestamp.tzinfo is not None
+
+    def _valid_restored_value(self, value: object) -> bool:
+        if self.field.choices:
+            return value in self._attr_options
+        if self.field.text_pattern is not None:
+            return isinstance(value, str) and bool(
+                re.fullmatch(self.field.text_pattern, value)
+            )
+        return type(value) is int or (isinstance(value, float) and math.isfinite(value))
+
+    @property
+    def _current_reading(self) -> int | float | str | None:
+        if self.coordinator.last_update_success:
+            return (self.coordinator.data or {}).get(self.field.key)
+        return None
+
+    def _remember_current_reading(self) -> None:
+        verified_at = self.coordinator.last_read_at
+        if (value := self._current_reading) is not None and verified_at is not None:
+            self._verified_reading = _VerifiedReading(value, verified_at, self._source)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Remember fresh data before HA writes the entity state."""
+        self._remember_current_reading()
+        super()._handle_coordinator_update()
+
     @property
     def available(self) -> bool:
-        """Do not present a previous reading after a failed or partial poll."""
-        return super().available and self.field.key in (self.coordinator.data or {})
+        """Keep previously confirmed readings available during WEM outages."""
+        return self._verified_reading is not None
 
     @property
     def native_value(self) -> int | float | str | None:
-        """Return the value from the current poll."""
-        return (self.coordinator.data or {}).get(self.field.key) if self.available else None
+        """Return the last confirmed native value."""
+        return self._verified_reading.value if self._verified_reading else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool | str] | None:
+        """Mark retained values without updating their confirmation time."""
+        if self._verified_reading is None:
+            return None
+        if self._current_reading is not None:
+            return {"wem_stale": False}
+        return {
+            "wem_stale": True,
+            "wem_last_verified": self._verified_reading.verified_at,
+        }
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Persist native values independently of Recorder state formatting."""
+        return self._verified_reading

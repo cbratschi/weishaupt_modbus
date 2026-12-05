@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter
+from datetime import timedelta
 import logging
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
@@ -13,12 +14,17 @@ from weishaupt_webif_api.exceptions import ConnectionTimeoutError
 
 from custom_components.weishaupt_modbus.const import CONF, CONST
 from custom_components.weishaupt_modbus.webif.wsb import (
+    WSB_FIELDS,
     WsbWebifConnection,
     WsbWebifCoordinator,
+    WsbWebifSensor,
     wsb_route_store,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import restore_state
+from homeassistant.helpers.entity_platform import EntityPlatform
 
 ROOT = "/settings_export.html"
 PUMP_MENU = f"{ROOT}?stack=01"
@@ -48,6 +54,7 @@ class WemPages:
         """Initialize a healthy controller."""
         self.lock = lock
         self.requests: list[str] = []
+        self.requests_sent = 0
         self.export_requests = 0
         self.next_response: dict[str, str] = {}
         self.main_menu = (
@@ -81,6 +88,7 @@ class WemPages:
         assert self.lock.locked()
         assert method == "GET"
         self.requests.append(path)
+        self.requests_sent += 1
         self.export_requests += 1
         await asyncio.sleep(0)
         return SimpleNamespace(
@@ -451,18 +459,20 @@ async def test_e1_recovers_in_spare_slots(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("expiry_slot", [1, 7])
+@pytest.mark.parametrize("expiry_slot", [1, 6, 7])
 @pytest.mark.usefixtures("skip_recovery_wait")
 async def test_session_replay_counts_towards_wire_limit(
     tmp_path: Path, expiry_slot: int
 ) -> None:
-    """Count the pinned client's automatic session replay as an export GET."""
+    """Count each login, redirect and export replay against the wire budget."""
     pages = WemPages(asyncio.Lock())
     populate_all_wem_reports(pages)
     wire = []
+    all_requests = []
     expire = False
 
     def serve(request: Request) -> Response:
+        all_requests.append((request.method, request.url.path))
         if request.method == "POST" and request.url.path == "/login.html":
             return Response(303, headers={"Location": "/home.html"})
         if request.url.path == "/home.html":
@@ -472,7 +482,7 @@ async def test_session_replay_counts_towards_wire_limit(
         wire.append(path)
         if expire and len(wire) == expiry_slot:
             return Response(200, text='<input name="pass">')
-        if expire and expiry_slot == 7 and path in (PUMP, HEATER, HEAT_PUMP):
+        if expire and expiry_slot > 1 and path in (PUMP, HEATER, HEAT_PUMP):
             return Response(200, text=pages.main_menu)
         return Response(200, text=pages.pages[path])
 
@@ -481,29 +491,87 @@ async def test_session_replay_counts_towards_wire_limit(
     )
     coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, pages.lock)
     async with AsyncClient(
-        base_url="http://example.invalid", transport=MockTransport(serve),
+        base_url="http://example.invalid",
+        transport=MockTransport(serve),
         follow_redirects=True,
     ) as http:
         api._client = http
         await coordinator.async_refresh()
-        assert len(wire) == 7
+        assert len(wire) == len(all_requests) == api.requests_sent == 7
         assert len(coordinator.data) == 26
 
         wire.clear()
+        all_requests.clear()
         expire = True
         await coordinator.async_refresh()
         assert api.export_requests == len(wire)
+        assert len(all_requests) == api.requests_sent == 7
         if expiry_slot == 1:
             assert wire == [PUMP, PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
+            assert all_requests[1:3] == [("POST", "/login.html"), ("GET", "/home.html")]
             assert len(coordinator.data) == 26
+        elif expiry_slot == 6:
+            assert wire == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER]
+            assert all_requests[-1] == ("POST", "/login.html")
+            assert len(coordinator.data) == 3
         else:
-            assert wire == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER, HEAT_PUMP]
+            assert wire == [
+                PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER, HEAT_PUMP
+            ]
+            assert all(method == "GET" for method, _ in all_requests)
             assert len(coordinator.data) == 3
 
         wire.clear()
+        all_requests.clear()
         expire = False
         await coordinator.async_refresh()
         assert wire == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
+        assert len(all_requests) == api.requests_sent == 4
+        assert len(coordinator.data) == 26
+
+
+@pytest.mark.asyncio
+async def test_cold_authenticated_poll_continues_discovery_after_budget(
+    tmp_path: Path,
+) -> None:
+    """Use the next poll for discovery that does not fit alongside a login."""
+    pages = WemPages(asyncio.Lock())
+    populate_all_wem_reports(pages)
+    requests: list[tuple[str, str]] = []
+    authenticated = False
+
+    def serve(request: Request) -> Response:
+        nonlocal authenticated
+        path = request.url.raw_path.decode("ascii")
+        requests.append((request.method, path))
+        if request.method == "POST" and path == "/login.html":
+            authenticated = True
+            return Response(303, headers={"Location": "/home.html"})
+        if path == "/home.html":
+            return Response(200, text="Home")
+        if not authenticated:
+            return Response(200, text='<input name="pass">')
+        return Response(200, text=pages.pages[path])
+
+    api = WsbWebifConnection(
+        "example.invalid", "fixture", "fixture", request_delay=0, storage_path=tmp_path
+    )
+    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, pages.lock)
+    async with AsyncClient(
+        base_url="http://example.invalid",
+        transport=MockTransport(serve),
+        follow_redirects=True,
+    ) as http:
+        api._client = http
+        await coordinator.async_refresh()
+        assert len(requests) == api.requests_sent == 7
+        assert api.export_requests == 5
+        assert len(coordinator.data) == 5
+        assert "pump_regulation_heating" in coordinator.data
+
+        requests.clear()
+        await coordinator.async_refresh()
+        assert len(requests) == api.requests_sent == api.export_requests == 6
         assert len(coordinator.data) == 26
 
 
@@ -710,6 +778,153 @@ def make_wsb_entry(host: str = "example.invalid") -> ConfigEntry:
         unique_id=None,
         version=1,
     )
+
+
+async def add_wem_sensors(
+    hass: HomeAssistant,
+    coordinator: WsbWebifCoordinator,
+    entry: ConfigEntry,
+) -> EntityPlatform:
+    """Register the actual entities with HA, including its state writer."""
+    platform = EntityPlatform(
+        hass=hass,
+        logger=logging.getLogger(__name__),
+        domain="sensor",
+        platform_name=CONST.DOMAIN,
+        platform=None,
+        scan_interval=timedelta(seconds=30),
+        entity_namespace=None,
+    )
+    # Register the test entry without starting the separate Modbus platform.
+    hass.config_entries._entries[entry.entry_id] = entry
+    platform.config_entry = entry
+    sensors = [WsbWebifSensor(coordinator, entry, field) for field in WSB_FIELDS]
+    for sensor in sensors:
+        sensor.entity_id = f"sensor.wem_{sensor.field.key}"
+    await platform.async_add_entities(sensors)
+    assert len(platform.entities) == len(WSB_FIELDS)
+    return platform
+
+
+@pytest.mark.usefixtures("skip_recovery_wait")
+async def test_wem_values_survive_partial_and_total_export_outages(
+    hass: HomeAssistant,
+) -> None:
+    """Hold the last verified native state while only fresh readings advance."""
+    entry = make_wsb_entry()
+    api = WemPages(asyncio.Lock())
+    populate_all_wem_reports(api)
+    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    platform = await add_wem_sensors(hass, coordinator, entry)
+    entities = {sensor.field.key: sensor for sensor in platform.entities.values()}
+    assert {
+        hass.states.get(sensor.entity_id).state for sensor in entities.values()
+    } == {STATE_UNAVAILABLE}
+
+    await coordinator.async_refresh()
+    confirmed_at = coordinator.last_read_at
+    fresh_values = dict(coordinator.data)
+    assert len(fresh_values) == 26
+    unverified = entities.keys() - fresh_values.keys()
+    assert len(unverified) == 1
+    assert all(
+        hass.states.get(entities[key].entity_id).attributes["wem_stale"] is False
+        for key in fresh_values
+    )
+
+    healthy = dict(api.pages)
+    api.pages[PUMP] = api.main_menu
+    api.pages[HEATER] = _HEADER_ONLY
+    api.pages[HEAT_PUMP] = healthy[HEAT_PUMP].replace("1.0 m³/h", "1.3 m³/h")
+    await coordinator.async_refresh()
+    assert api.requests_sent == api.export_requests == 7
+    dropped = fresh_values.keys() - coordinator.data.keys()
+    assert len(dropped) == 6
+    assert "electric_heater_1_operating_hours" in dropped
+    assert "pump_regulation_heating" in dropped
+    for key in dropped:
+        sensor = entities[key]
+        assert sensor.native_value == fresh_values[key]
+        state = hass.states.get(sensor.entity_id)
+        assert state.state != STATE_UNAVAILABLE
+        assert state.attributes["wem_stale"] is True
+        assert state.attributes["wem_last_verified"] == confirmed_at
+    flow = hass.states.get(entities["actual_flow_rate"].entity_id)
+    assert flow.attributes["wem_stale"] is False
+    assert flow.state == "1.3"
+
+    async def fail(*_args: object) -> None:
+        assert api.lock.locked()
+        raise ConnectionTimeoutError("fixture")
+
+    with patch.object(api, "_request", new=fail):
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        for key, value in fresh_values.items():
+            sensor = entities[key]
+            assert sensor.native_value == (1.3 if key == "actual_flow_rate" else value)
+            state = hass.states.get(sensor.entity_id)
+            assert state.state != STATE_UNAVAILABLE
+            assert state.attributes["wem_stale"] is True
+            if key in dropped:
+                assert state.attributes["wem_last_verified"] == confirmed_at
+        for key in unverified:
+            assert hass.states.get(entities[key].entity_id).state == STATE_UNAVAILABLE
+
+    api.pages = healthy
+    api.pages[HEATER] = info("Betriebsstunden E1", "38 h")
+    await coordinator.async_refresh()
+    assert api.requests_sent == 4
+    assert entities["electric_heater_1_operating_hours"].native_value == 38
+    for key in fresh_values:
+        state = hass.states.get(entities[key].entity_id)
+        assert state.attributes["wem_stale"] is False
+        assert "wem_last_verified" not in state.attributes
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.parametrize("same_source", [True, False])
+async def test_wem_restores_native_values_from_storage(
+    hass: HomeAssistant, same_source: bool
+) -> None:
+    """Restore all previously verified values from disk only for their source."""
+    entry = make_wsb_entry()
+    api = WemPages(asyncio.Lock())
+    populate_all_wem_reports(api)
+    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    platform = await add_wem_sensors(hass, coordinator, entry)
+    await coordinator.async_refresh()
+    confirmed_at = coordinator.last_read_at
+    assert len(coordinator.data) == 26
+    registry_ids = {
+        key: sensor.registry_entry.id for key, sensor in platform.entities.items()
+    }
+    await restore_state.async_get(hass).async_dump_states()
+    await coordinator.async_shutdown()
+    await platform.async_reset()
+    await restore_state.async_get(hass).async_load()
+
+    if not same_source:
+        entry = make_wsb_entry("other.example.invalid")
+    restarted = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    restored = await add_wem_sensors(hass, restarted, entry)
+    assert restarted.data is None
+    assert registry_ids == {
+        key: sensor.registry_entry.id for key, sensor in restored.entities.items()
+    }
+    for key, sensor in restored.entities.items():
+        state = hass.states.get(key)
+        expected = coordinator.data.get(sensor.field.key)
+        if same_source and expected is not None:
+            assert sensor.native_value == expected
+            assert type(sensor.native_value) is type(expected)
+            assert state.state != STATE_UNAVAILABLE
+            assert state.attributes["wem_stale"] is True
+            assert state.attributes["wem_last_verified"] == confirmed_at
+        else:
+            assert sensor.native_value is None
+            assert state.state == STATE_UNAVAILABLE
+    await restarted.async_shutdown()
 
 
 @pytest.mark.parametrize("burst_seconds", [0, 28])
