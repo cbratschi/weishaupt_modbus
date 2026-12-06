@@ -346,16 +346,27 @@ def _heating_circuit_values(page: BeautifulSoup) -> dict[str, int | float | str]
     return _info_values(page, _HEATING_CIRCUIT_INFO)
 
 
+_PUMP_REPORT = ("Pumpe", _pump_values)
+_E1_REPORT = ("2. WEZ", _hour_values)
+_HEAT_PUMP_REPORT = ("Wärmepumpe", _heat_pump_values)
+_HEATING_CIRCUIT_REPORT = ("Heizkreis", _heating_circuit_values)
+type _ReportParser = Callable[[BeautifulSoup], dict[str, int | float | str]]
+type _ReportPages = tuple[tuple[str, tuple[tuple[str, _ReportParser], ...]], ...]
+
 _REPORT_PAGES = (
-    ("Wärmepumpe", (("Pumpe", _pump_values),)),
-    (
-        "Info",
-        (
-            ("2. WEZ", _hour_values),
-            ("Wärmepumpe", _heat_pump_values),
-            ("Heizkreis", _heating_circuit_values),
-        ),
-    ),
+    ("Wärmepumpe", (_PUMP_REPORT,)),
+    ("Info", (_E1_REPORT, _HEAT_PUMP_REPORT, _HEATING_CIRCUIT_REPORT)),
+)
+_LATE_PUMP_REPORT_PAGES = (
+    ("Info", (_HEAT_PUMP_REPORT, _HEATING_CIRCUIT_REPORT)),
+    ("Wärmepumpe", (_PUMP_REPORT,)),
+    ("Info", (_E1_REPORT,)),
+)
+_WARM_POLL_PROFILES = (
+    ("standard", _REPORT_PAGES, 0),
+    ("pump_e1_late", _LATE_PUMP_REPORT_PAGES, 0),
+    ("longer_gap", _REPORT_PAGES, 3),
+    ("pump_e1_late_longer_gap", _LATE_PUMP_REPORT_PAGES, 3),
 )
 _REPORT_KEYS = frozenset(
     (parent, child) for parent, pages in _REPORT_PAGES for child, _ in pages
@@ -412,6 +423,9 @@ class WsbWebifConnection(WebifConnection):
         if self.requests_sent >= _MAX_HTTP_REQUESTS:
             raise _HttpBudgetExhausted
         self.requests_sent += 1
+        _LOGGER.debug(
+            "WSB WEM sends HTTP request %d (%s)", self.requests_sent, request.method
+        )
         if request.method == "GET" and request.url.path == _ROOT:
             self.export_requests += 1
 
@@ -439,6 +453,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         self.mcu_lock = mcu_lock
         self.controller_firmware: str | None = None
         self.last_read_at: str | None = None
+        self._poll_number = 0
+        self._warm_poll_number = 0
         self._routes: dict[tuple[str, str], _ReportRoute] = {}
         self._last_partial_poll: str | None = None
         self._shutdown_started = asyncio.Event()
@@ -575,15 +591,35 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
 
         api.requests_sent = api.export_requests = 0
         started = self.hass.loop.time()
+        self._poll_number += 1
+        warm = self._routes.keys() >= _REPORT_KEYS
+        if warm:
+            profile, reports, gap = _WARM_POLL_PROFILES[
+                self._warm_poll_number % len(_WARM_POLL_PROFILES)
+            ]
+            self._warm_poll_number += 1
+        else:
+            profile, reports, gap = "discovery", _REPORT_PAGES, 0
+        _LOGGER.debug("WSB WEM poll %d starts (%s)", self._poll_number, profile)
+
         incomplete_replies: Counter[str] = Counter()
         firmware: str | None = None
         expected = {key: route.fields for key, route in self._routes.items()}
+        previous_export_finished: float | None = None
 
         async def get_page(path: str) -> BeautifulSoup:
-            nonlocal firmware
+            nonlocal firmware, previous_export_finished
             if api.requests_sent >= _MAX_HTTP_REQUESTS:
                 raise _HttpBudgetExhausted
-            page = await self._get_page(path)
+            if gap and previous_export_finished is not None:
+                remaining = previous_export_finished + gap - self.hass.loop.time()
+                if remaining > 0:
+                    # Give Modbus the shared lock while the WEM controller rests.
+                    await self._wait_for_export_render(remaining)
+            try:
+                page = await self._get_page(path)
+            finally:
+                previous_export_finished = self.hass.loop.time()
             if match := _CONTROLLER_FIRMWARE.search(page.get_text(" ", strip=True)):
                 firmware = f"WWP-CPU COM V{match[1]} R{match[2]}"
                 if path == _ROOT:
@@ -595,14 +631,12 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         try:
             # A warm poll can spend all spare calls on incomplete leaves.
             # Verified exports also carry the firmware header.
-            root = (
-                None if self._routes.keys() >= _REPORT_KEYS else await get_page(_ROOT)
-            )
+            root = None if warm else await get_page(_ROOT)
             if root is not None:
                 await self._restore_routes(firmware)
                 expected.update({key: route.fields for key, route in self._routes.items()})
             await self._read_reports(
-                get_page, root, values, incomplete_replies, started
+                get_page, root, values, incomplete_replies, started, reports=reports
             )
         except _REPORT_FAILURES as err:
             # Further requests after a transport failure can wait through the
@@ -616,6 +650,14 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     f"after {api.export_requests} export calls "
                     f"({api.requests_sent} HTTP requests)"
                 ) from None
+        finally:
+            _LOGGER.debug(
+                "WSB WEM poll %d (%s) used %d HTTP requests and got %d fields",
+                self._poll_number,
+                profile,
+                api.requests_sent,
+                len(values),
+            )
 
         if firmware is not None:
             self._update_controller_firmware(firmware)
@@ -656,7 +698,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         self.last_read_at = dt_util.utcnow().isoformat()
         return values
 
-    async def _wait_for_export_render(self, delay: int) -> None:
+    async def _wait_for_export_render(self, delay: float) -> None:
         try:
             async with asyncio.timeout(delay):
                 await self._shutdown_started.wait()
@@ -671,13 +713,15 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         values: dict[str, int | float | str],
         incomplete_replies: Counter[str],
         started: float,
+        *,
+        reports: _ReportPages,
     ) -> None:
         """Read known pages and retry incomplete reports within the poll budget."""
         retry: list[
             tuple[
                 tuple[str, str],
                 _ReportRoute,
-                Callable[[BeautifulSoup], dict[str, int | float | str]],
+                _ReportParser,
             ]
         ] = []
         delays = iter(_RENDER_RECOVERY_DELAYS)
@@ -685,10 +729,17 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         async def read_leaf(
             key: tuple[str, str],
             path: str,
-            parse: Callable[[BeautifulSoup], dict[str, int | float | str]],
+            parse: _ReportParser,
             *,
             known_fields: frozenset[str] | None,
         ) -> dict[str, int | float | str]:
+            api = self.api
+            _LOGGER.debug(
+                "WSB WEM poll %d requests report %s/%s from HTTP slot %d",
+                self._poll_number,
+                *key,
+                api.requests_sent + 1 if api is not None else 0,
+            )
             page = await get_page(path)
             current = parse(page)
             if known_fields and (missing := known_fields.difference(values, current)):
@@ -701,7 +752,6 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     len(missing),
                     self.hass.loop.time() - started,
                 )
-                api = self.api
                 if (
                     api is not None
                     and api.requests_sent < _MAX_HTTP_REQUESTS
@@ -711,7 +761,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     await self._wait_for_export_render(delay)
             return current
 
-        for first, pages in _REPORT_PAGES:
+        for first, pages in reports:
             section = None
             if root is not None and any(
                 (first, second) not in self._routes for second, _ in pages

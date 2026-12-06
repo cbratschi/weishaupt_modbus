@@ -13,6 +13,7 @@ import pytest
 from weishaupt_webif_api.exceptions import ConnectionTimeoutError
 
 from custom_components.weishaupt_modbus.const import CONF, CONST
+from custom_components.weishaupt_modbus.webif import wsb
 from custom_components.weishaupt_modbus.webif.wsb import (
     WSB_FIELDS,
     WsbWebifConnection,
@@ -35,6 +36,23 @@ HEAT_PUMP = f"{INFO_MENU},05"
 HEATING_CIRCUIT = f"{INFO_MENU},06"
 MAIN_HEATER = f"{ROOT}?stack=07"
 MAIN_HEATING_CIRCUIT = f"{ROOT}?stack=08"
+_STANDARD_ORDER = [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
+_LATE_PUMP_ORDER = [HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER]
+_EXPERIMENT_PROFILES = wsb._WARM_POLL_PROFILES
+
+
+@pytest.fixture(autouse=True)
+def standard_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep existing recovery cases on the production control schedule."""
+    monkeypatch.setattr(wsb, "_WARM_POLL_PROFILES", _EXPERIMENT_PROFILES[:1])
+
+
+@pytest.fixture
+def experiment_order(
+    monkeypatch: pytest.MonkeyPatch, standard_order: None
+) -> None:
+    """Use all four profiles for causal comparison and wire tests."""
+    monkeypatch.setattr(wsb, "_WARM_POLL_PROFILES", _EXPERIMENT_PROFILES)
 
 
 def link(path: str, label: str) -> str:
@@ -576,6 +594,147 @@ async def test_cold_authenticated_poll_continues_discovery_after_budget(
 
 
 _HEADER_ONLY = "<html><body><p>WWP-CPU COM V5.2 Rev. 14</p></body></html>"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", ["first_two_slots", "pump_and_e1_pages"])
+@pytest.mark.usefixtures("experiment_order", "skip_recovery_wait")
+async def test_reordering_distinguishes_slot_failures_from_bad_pages(
+    tmp_path: Path, cause: str
+) -> None:
+    """Exercise both hypotheses against otherwise identical controller data."""
+    pages = WemPages(asyncio.Lock())
+    populate_all_wem_reports(pages)
+    requests: list[str] = []
+    failing: list[str] = []
+    warm = False
+
+    def serve(request: Request) -> Response:
+        assert pages.lock.locked()
+        path = request.url.raw_path.decode("ascii")
+        requests.append(path)
+        first_slots = cause == "first_two_slots" and len(requests) <= 2
+        same_pages = cause == "pump_and_e1_pages" and path in {PUMP, HEATER}
+        if warm and (first_slots or same_pages):
+            failing.append(path)
+            return Response(200, text=_HEADER_ONLY)
+        return Response(200, text=pages.pages[path])
+
+    api = WsbWebifConnection(
+        "example.invalid", "fixture", "fixture", request_delay=0, storage_path=tmp_path
+    )
+    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, pages.lock)
+    async with AsyncClient(
+        base_url="http://example.invalid", transport=MockTransport(serve)
+    ) as http:
+        api._client = http
+        await coordinator.async_refresh()
+        assert len(requests) == 7 and len(coordinator.data) == 26
+        warm = True
+
+        for order in (_STANDARD_ORDER, _LATE_PUMP_ORDER):
+            requests.clear()
+            failing.clear()
+            await coordinator.async_refresh()
+            assert requests[:4] == order
+            if cause == "first_two_slots":
+                assert failing == order[:2]
+                assert len(coordinator.data) == 26
+                assert len(requests) == api.requests_sent == 6
+            else:
+                assert set(failing) == {PUMP, HEATER}
+                assert len(coordinator.data) == 20
+                assert len(requests) == api.requests_sent == 7
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("needs_render_gap", [False, True])
+@pytest.mark.usefixtures("experiment_order")
+async def test_experiment_wider_gap_keeps_modbus_and_wire_budget(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, needs_render_gap: bool
+) -> None:
+    """Use real HTTP hooks with synthetic time and verify all four profiles."""
+    pages = WemPages(asyncio.Lock())
+    populate_all_wem_reports(pages)
+    wire: list[tuple[str, str, float]] = []
+    now = 0.0
+    modbus_turns = 0
+    warm = False
+    expire = False
+
+    def serve(request: Request) -> Response:
+        assert pages.lock.locked()
+        path = request.url.raw_path.decode("ascii")
+        previous = wire[-1][2] if wire else None
+        wire.append((request.method, path, now))
+        if request.method == "POST":
+            return Response(303, headers={"Location": "/home.html"})
+        if path == "/home.html":
+            return Response(200, text="Home")
+        if expire and len(wire) == 1:
+            return Response(200, text='<input name="pass">')
+        if warm and needs_render_gap and previous is not None and now - previous < 3:
+            return Response(200, text=_HEADER_ONLY)
+        return Response(200, text=pages.pages[path])
+
+    async def quiet_time(delay: float) -> None:
+        nonlocal now, modbus_turns
+        assert not pages.lock.locked()
+        async with pages.lock:
+            modbus_turns += 1
+        now += delay
+
+    api = WsbWebifConnection(
+        "example.invalid", "fixture", "fixture", request_delay=0, storage_path=tmp_path
+    )
+    hass = HomeAssistant(str(tmp_path))
+    coordinator = WsbWebifCoordinator(hass, api, pages.lock)
+    with (
+        patch.object(coordinator, "_wait_for_export_render", new=quiet_time),
+        patch.object(hass.loop, "time", side_effect=lambda: now),
+        caplog.at_level(logging.DEBUG, logger=wsb.__name__),
+    ):
+        async with AsyncClient(
+            base_url="http://example.invalid",
+            transport=MockTransport(serve),
+            follow_redirects=True,
+        ) as http:
+            api._client = http
+            await coordinator.async_refresh()
+            assert len(wire) == 7
+            warm = True
+
+            for index, (name, _reports, gap) in enumerate(_EXPERIMENT_PROFILES):
+                wire.clear()
+                started = now
+                expire = index == 3 and not needs_render_gap
+                await coordinator.async_refresh()
+                expected = _LATE_PUMP_ORDER if index % 2 else _STANDARD_ORDER
+                if expire:
+                    assert len(wire) == api.requests_sent == 7
+                    assert wire[1:3] == [
+                        ("POST", "/login.html", started),
+                        ("GET", "/home.html", started),
+                    ]
+                    exports = wire[3:]
+                elif needs_render_gap and not gap:
+                    assert len(wire) == api.requests_sent == 7
+                    assert [path for _, path, _ in wire[:4]] == expected
+                    assert len(coordinator.data) == 26
+                    continue
+                else:
+                    assert len(wire) == api.requests_sent == 4
+                    exports = wire
+                assert [path for _, path, _ in exports] == expected
+                assert [timestamp - started for _, _, timestamp in exports] == [
+                    0, gap, 2 * gap, 3 * gap
+                ]
+                assert len(coordinator.data) == 26
+                assert (
+                    f"({name}) used {len(wire)} HTTP requests and got 26 fields"
+                    in caplog.text
+                )
+
+    assert modbus_turns == (12 if needs_render_gap else 6)
 
 
 @pytest.mark.asyncio
