@@ -170,6 +170,8 @@ def _number_control(
 
 def wsb_settings(
     readings: tuple[EntityDescription, ...],
+    *,
+    include_pump: bool,
 ) -> tuple[EntityDescription, ...]:
     """Keep the setting sensors and expose documented WSB controls."""
     settings: list[EntityDescription] = []
@@ -231,6 +233,8 @@ def wsb_settings(
             value_fn=_push_minutes,
         )
     )
+    if not include_pump:
+        return tuple(settings)
     settings.extend(
         SensorDescription(
             key=key,

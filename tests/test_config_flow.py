@@ -517,7 +517,7 @@ async def test_build_kennfeld_list_scandir_error(
     ):
         result = await build_kennfeld_list(hass)
 
-    assert result == ["weishaupt_wbb_kennfeld.json"]
+    assert result == []
 
 
 async def test_build_kennfeld_list_empty(
@@ -531,7 +531,7 @@ async def test_build_kennfeld_list_empty(
     ):
         result = await build_kennfeld_list(hass)
 
-    assert result == ["weishaupt_wbb_kennfeld.json"]
+    assert result == []
 
 
 async def test_reconfigure_invalid_host(

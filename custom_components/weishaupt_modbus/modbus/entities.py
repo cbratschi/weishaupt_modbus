@@ -2,14 +2,23 @@
 
 from typing import TYPE_CHECKING, override
 
+from custom_components.weishaupt_modbus.configentry import (
+    MyConfigEntry,
+    entity_identity,
+)
+from custom_components.weishaupt_modbus.const import CONF, CONST
+from custom_components.weishaupt_modbus.profiles import (
+    MODEL_CURVES,
+    UNKNOWN,
+    kennfeld_file,
+    use_wsb_profile,
+)
 from homeassistant.components.number import NumberEntity
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ..configentry import MyConfigEntry, entity_identity
-from ..const import CONF, CONST
 from .coordinator import WeishauptCoordinator
 from .descriptions.description import (
     EntityDescription,
@@ -67,9 +76,7 @@ class WeishauptEntity(CoordinatorEntity[WeishauptCoordinator]):
         report_name = self.description.report_name
         entry = self._weishaupt_config_entry
         webif = (
-            entry.runtime_data.wsb_coordinator
-            if entry.data.get(CONF.WSB_READ_ONLY)
-            else None
+            entry.runtime_data.wsb_coordinator if use_wsb_profile(entry.data) else None
         )
 
         info = DeviceInfo(
@@ -79,6 +86,12 @@ class WeishauptEntity(CoordinatorEntity[WeishauptCoordinator]):
             translation_key=f"dev_{report_name}",
             manufacturer="Weishaupt",
         )
+        model = entry.data.get(CONF.MODEL)
+        if model is not None:
+            info["model"] = model if model in MODEL_CURVES else None
+        firmware = entry.data.get(CONF.FIRMWARE)
+        if firmware:
+            info["sw_version"] = firmware if firmware != UNKNOWN else None
         if webif is not None and webif.controller_firmware is not None:
             info["sw_version"] = webif.controller_firmware
         return info
@@ -109,6 +122,19 @@ class WeishauptSensor(WeishauptEntity, SensorEntity):
         )
         self._attr_suggested_display_precision = (
             description.params.suggested_display_precision
+        )
+        if description.key == "thermal_power":
+            self._attr_extra_state_attributes = {
+                "kennfeld_file": kennfeld_file(config_entry.data)
+            }
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Only publish calculated power when its map and inputs are available."""
+        return super().available and (
+            self.description.calculated_value_fn is None
+            or self.native_value is not None
         )
 
     @property

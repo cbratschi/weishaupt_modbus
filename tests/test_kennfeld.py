@@ -16,20 +16,20 @@ def create_power_map() -> PowerMap:
 
 
 def test_map_without_compiled_grid() -> None:
-    """Return zero when no compiled grid is available."""
+    """Missing maps cannot establish zero heat output."""
     power_map = create_power_map()
 
-    assert power_map.map(100, 450) == 0.0
+    assert power_map.map(100, 450) is None
 
 
 def test_map_missing_outside_temperature() -> None:
-    """Return zero when the outside temperature is not in the grid."""
+    """Treat a missing grid row as unavailable."""
     power_map = create_power_map()
     power_map._compiled_grid = {
         "100": [1000.0, 800.0],
     }
 
-    assert power_map.map(200, 450) == 0.0
+    assert power_map.map(200, 450) is None
 
 
 def test_map_exact_flow_temperature() -> None:

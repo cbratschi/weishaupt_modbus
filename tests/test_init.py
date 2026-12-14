@@ -14,6 +14,7 @@ from custom_components.weishaupt_modbus import (
     update_listener,
 )
 from custom_components.weishaupt_modbus.const import CONF
+from custom_components.weishaupt_modbus.profiles import CPU_52_R14, WSB_8
 
 
 @pytest.mark.asyncio
@@ -75,7 +76,6 @@ async def test_async_unload_entry_with_webif():
 async def test_async_migrate_entry_from_version_1():
     """Test migration of an old version 1 entry."""
     legacy_const = SimpleNamespace(
-        DEF_KENNFELDFILE="weishaupt_wbb_kennfeld.json",
         DEF_PREFIX="weishaupt_wbb",
     )
 
@@ -101,7 +101,7 @@ async def test_async_migrate_entry_from_version_1():
     # Version 1 -> 2
     assert data[CONF.PREFIX] == "weishaupt_wbb"
     assert data[CONF.DEVICE_POSTFIX] == ""
-    assert data[CONF.KENNFELD_FILE] == "weishaupt_wbb_kennfeld.json"
+    assert CONF.KENNFELD_FILE not in data
 
     # Version 2 -> 3
     assert data[CONF.HK2] is False
@@ -164,8 +164,20 @@ async def test_async_migrate_entry_to_version_9():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wsb_profile", [False, True])
-async def test_async_setup_entry_without_webif(wsb_profile: bool) -> None:
+@pytest.mark.parametrize(
+    ("selection", "wsb_profile", "pump_settings"),
+    [
+        ({CONF.WSB_READ_ONLY: False}, False, False),
+        ({CONF.WSB_READ_ONLY: True}, True, True),
+        ({CONF.MODEL: "WBB 12", CONF.WSB_READ_ONLY: True}, False, False),
+        ({CONF.MODEL: WSB_8}, True, False),
+        ({CONF.MODEL: WSB_8, CONF.FIRMWARE: CPU_52_R14}, True, True),
+        ({CONF.MODEL: "WSB 12-A-RMD-AI", CONF.FIRMWARE: CPU_52_R14}, True, False),
+    ],
+)
+async def test_async_setup_entry_without_webif(
+    selection: dict, wsb_profile: bool, pump_settings: bool
+) -> None:
     """Test setting up the integration without WebIF."""
     hass = MagicMock()
     hass.config.config_dir = "/config"
@@ -178,7 +190,7 @@ async def test_async_setup_entry_without_webif(wsb_profile: bool) -> None:
         CONF.MAC: "AA:BB:CC:DD:EE:FF",
         CONF.UID_MIGRATION: True,
         CONF.CB_WEBIF: False,
-        CONF.WSB_READ_ONLY: wsb_profile,
+        **selection,
         CONF.HK2: True,
         CONF.HK3: True,
         CONF.HK4: True,
@@ -245,7 +257,8 @@ async def test_async_setup_entry_without_webif(wsb_profile: bool) -> None:
         PLATFORMS,
     )
 
-    assert mock_weishaupt.call_args.args[1] == [
+    assert mock_weishaupt.call_args.kwargs["wsb_read_only"] is wsb_profile
+    reports = [
         "system",
         "heat_pump",
         "heating_circuit",
@@ -257,16 +270,18 @@ async def test_async_setup_entry_without_webif(wsb_profile: bool) -> None:
         "heating_circuit3",
         "heating_circuit4",
         "heating_circuit5",
-    ] + (
-        [
-            "wsb_system_settings",
-            "wsb_heating_circuit_settings",
-            "wsb_hot_water_settings",
-            "wsb_pump_settings",
-        ]
-        if wsb_profile
-        else []
-    )
+    ]
+    if wsb_profile:
+        reports.extend(
+            [
+                "wsb_system_settings",
+                "wsb_heating_circuit_settings",
+                "wsb_hot_water_settings",
+            ]
+        )
+    if pump_settings:
+        reports.append("wsb_pump_settings")
+    assert mock_weishaupt.call_args.args[1] == reports
 
 
 @pytest.mark.asyncio

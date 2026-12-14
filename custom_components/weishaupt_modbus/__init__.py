@@ -14,6 +14,7 @@ from .kennfeld.kennfeld import PowerMap
 from .migrate_helpers import migrate_entities
 from .modbus.coordinator import WeishauptCoordinator
 from .modbus.weishaupt_modbus_client.model.device import Weishaupt
+from .profiles import has_wsb_pump_settings, use_wsb_profile
 from .webif.coordinator import WeishauptWebifCoordinator
 from .webif.description.description import WebifConnection
 from .webif.wsb import (
@@ -35,7 +36,7 @@ PLATFORMS: list[str] = [
 
 async def async_remove_entry(hass: HomeAssistant, entry: MyConfigEntry) -> None:
     """Remove the optional WEM discovery cache when the entry is deleted."""
-    if entry.data.get(CONF.WSB_READ_ONLY):
+    if use_wsb_profile(entry.data):
         await wsb_route_store(hass, entry.entry_id).async_remove()
 
 
@@ -47,7 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
     #    entry.entry_id,
     # )
 
-    wsb_read_only = entry.data.get(CONF.WSB_READ_ONLY, False)
+    wsb_read_only = use_wsb_profile(entry.data)
     mcu_lock = asyncio.Lock()
 
     webif_coordinator = None
@@ -102,9 +103,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
                 "wsb_system_settings",
                 "wsb_heating_circuit_settings",
                 "wsb_hot_water_settings",
-                "wsb_pump_settings",
             )
         )
+        if has_wsb_pump_settings(entry.data):
+            readings.append("wsb_pump_settings")
 
     params = ModbusTcpParams(
         host=entry.data[CONF.HOST],
@@ -215,7 +217,6 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: MyConfigEntry) 
         _LOGGER.warning("Version <2 detected")
         new_data[CONF.PREFIX] = CONST.DEF_PREFIX
         new_data[CONF.DEVICE_POSTFIX] = ""
-        new_data[CONF.KENNFELD_FILE] = CONST.DEF_KENNFELDFILE
     if config_entry.version < 3:
         _LOGGER.warning("Version <3 detected")
         new_data[CONF.HK2] = False

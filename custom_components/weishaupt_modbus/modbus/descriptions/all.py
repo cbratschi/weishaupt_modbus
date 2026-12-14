@@ -7,6 +7,10 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
+from custom_components.weishaupt_modbus.profiles import (
+    has_wsb_pump_settings,
+    use_wsb_profile,
+)
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
 from ...configentry import MyConfigEntry
@@ -146,11 +150,11 @@ def get_entities(entry: MyConfigEntry) -> tuple:
         readings += HEATING_CIRCUIT_ENTITIES4
     if entry.data.get(CONF.HK5, False) is True:
         readings += HEATING_CIRCUIT_ENTITIES5
-    if entry.data.get(CONF.WSB_READ_ONLY):
+    if use_wsb_profile(entry.data):
         return tuple(
             _wsb_sensor(description)
             for description in readings
             if isinstance(description, SensorDescription)
             and description.key not in WSB_UNVERIFIED_MODBUS_KEYS
-        ) + wsb_settings(readings)
+        ) + wsb_settings(readings, include_pump=has_wsb_pump_settings(entry.data))
     return readings

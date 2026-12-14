@@ -72,6 +72,9 @@ The following information is required during setup:
 | **Host** | IP address or hostname of the Weishaupt heat pump. |
 | **Port** | Modbus TCP port of the heat pump. |
 | **MAC address** | MAC address of the heat pump. This is used to uniquely identify the device. |
+| **Heat pump model** | Select the full WSB or WBB model to apply its Modbus profile. Existing WSB entries keep their previous profile until a model is chosen. |
+| **Controller firmware** | Select or enter the WWP-CPU COM version, e.g. `V5.2 R14`. Reconfiguration can suggest the version from the latest WEM Lokal report. |
+| **Performance map (Kennfeld)** | Choose automatic matching or select a file manually. |
 | **HK2–HK5** | Enable the heating circuits that are present on the heat pump. |
 | **WebIF** | Optional **experimental** WebIF support. See the [WebIF setup guide](https://github.com/OStrama/weishaupt_modbus/wiki/Enable-Webif) for details. |
 
@@ -81,9 +84,9 @@ The following information is required during setup:
 
 The integration can use a power-mapping file to calculate the heat output of the heat pump from the reported power demand, outside temperature and water temperature.
 
-The supplied mapping data is based on a Weishaupt WBB 12. Different heat-pump models may require a different mapping.
+Automatic selection matches the model and capacity. Existing file selections take priority until you switch to automatic. The estimated heat output sensor shows the selected filename in its `kennfeld_file` attribute. If the map is missing or invalid, estimated heat output is unavailable. Measurements and COP statistics from the controller continue to update.
 
-If no mapping file exists, the integration creates a default file based on the available WBB 12 data. This file can be used as a template and adjusted according to the performance graphs in the documentation for your heat-pump model.
+The WSB profile uses the pump setpoints at 43103–43105 for the WSB 8-A-RME-AI with WWP-CPU COM V5.2 R14 and for existing WSB entries using the previous profile. Other explicit WSB selections skip those three readings. WEM Lokal is optional.
 
 If you have a power mapping for another Weishaupt model, contributions are welcome.
 

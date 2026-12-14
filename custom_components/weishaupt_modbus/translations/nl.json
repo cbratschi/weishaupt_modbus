@@ -10,6 +10,11 @@
         },
         "step": {
             "user": {
+                "data_description": {
+                    "heat_pump_model": "Kies het volledige model op het typeplaatje voor het Modbus-profiel.",
+                    "controller_firmware": "Kies of voer de versie in, bijv. V5.2 R14. Bij onbekende versies vervallen versiegebonden meetwaarden.",
+                    "Kennfeld-File": "Een gekozen bestand heeft voorrang. Zonder passende kaart is het geschatte verwarmingsvermogen niet beschikbaar."
+                },
                 "data": {
                     "Device-Postfix": "Apparaat-achtervoegsel",
                     "Heizkreis 2": "2e verwarmingscircuit",
@@ -17,13 +22,14 @@
                     "Heizkreis 4": "4e verwarmingscircuit",
                     "Heizkreis 5": "5e verwarmingscircuit",
                     "Host": "Host/IP-adres",
-                    "Kennfeld-File": "Bestandsnaam werkingsschema",
+                    "heat_pump_model": "Warmtepompmodel",
+                    "controller_firmware": "Firmware van de regelaar",
+                    "Kennfeld-File": "Vermogenskaart (Kennfeld)",
                     "Name-Device-Prefix": "Naam apparaat-prefix",
                     "Name-Topic-Prefix": "Naam topic-prefix",
                     "Port": "Poort",
                     "Prefix": "Prefix",
                     "enable-webif": "Aanvullende gegevens via WebIF (WEM Lokal) inschakelen?",
-                    "wsb_read_only": "WSB-Modbus-profiel",
                     "Poll Heizkreis 1": "Verwarmingscircuit 1 ophalen?",
                     "Poll Heizkreis 2": "Verwarmingscircuit 2 ophalen?",
                     "Poll Heizkreis 3": "Verwarmingscircuit 3 ophalen?",
@@ -36,6 +42,11 @@
             },
             "reconfigure": {
                 "description": "Werk uw Modbus-configuratieparameters bij.",
+                "data_description": {
+                    "heat_pump_model": "Kies het volledige model op het typeplaatje voor het Modbus-profiel.",
+                    "controller_firmware": "Kies of voer de versie in, bijv. V5.2 R14. Bij onbekende versies vervallen versiegebonden meetwaarden.",
+                    "Kennfeld-File": "Een gekozen bestand heeft voorrang. Zonder passende kaart is het geschatte verwarmingsvermogen niet beschikbaar."
+                },
                 "data": {
                     "Device-Postfix": "Apparaat-achtervoegsel",
                     "Heizkreis 2": "2e verwarmingscircuit",
@@ -43,13 +54,14 @@
                     "Heizkreis 4": "4e verwarmingscircuit",
                     "Heizkreis 5": "5e verwarmingscircuit",
                     "Host": "Host/IP-adres",
-                    "Kennfeld-File": "Bestandsnaam werkingsschema",
+                    "heat_pump_model": "Warmtepompmodel",
+                    "controller_firmware": "Firmware van de regelaar",
+                    "Kennfeld-File": "Vermogenskaart (Kennfeld)",
                     "Name-Device-Prefix": "Naam apparaat-prefix",
                     "Name-Topic-Prefix": "Naam topic-prefix",
                     "Port": "Poort",
                     "Prefix": "Prefix",
                     "enable-webif": "Aanvullende gegevens via WebIF (WEM Lokal) inschakelen?",
-                    "wsb_read_only": "WSB-Modbus-profiel",
                     "Use-Mockup-Data": "Testgegevens gebruiken voor ontwikkeling?",
                     "Poll Heizkreis 1": "Verwarmingscircuit 1 ophalen?",
                     "Poll Heizkreis 2": "Verwarmingscircuit 2 ophalen?",
@@ -60,6 +72,24 @@
                     "Poll 2. Wärmeerzeuger": "2e warmtebron ophalen?",
                     "Poll Statistik": "Statistieken ophalen?"
                 }
+            }
+        }
+    },
+    "selector": {
+        "model": {
+            "options": {
+                "unknown": "Onbekend (standaardprofiel)",
+                "legacy_wsb": "WSB (bestaand profiel)"
+            }
+        },
+        "firmware": {
+            "options": {
+                "unknown": "Onbekend"
+            }
+        },
+        "kennfeld": {
+            "options": {
+                "auto": "Automatisch op basis van model"
             }
         }
     },

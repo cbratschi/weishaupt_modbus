@@ -192,6 +192,7 @@ def test_sensor_calculated_value_rejects_stale_system_inputs():
     """A fresh heat-pump report cannot validate the air intake from a failed report."""
     entity = create_calculated_sensor()
     entity.coordinator.data.updated = {"heat_pump"}
+    assert not entity.available
     assert entity.native_value is None
     entity.coordinator.config_entry.runtime_data.powermap.map.assert_not_called()
 

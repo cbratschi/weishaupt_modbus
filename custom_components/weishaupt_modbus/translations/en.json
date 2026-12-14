@@ -10,6 +10,11 @@
         },
         "step": {
             "user": {
+                "data_description": {
+                    "heat_pump_model": "Select the full model from the nameplate to set the Modbus profile.",
+                    "controller_firmware": "Select or enter the version, e.g. V5.2 R14. Unknown versions omit revision-specific readings.",
+                    "Kennfeld-File": "A selected file takes priority. Estimated heat output is unavailable without a matching map."
+                },
                 "data": {
                     "Device-Postfix": "Device suffix",
                     "Heizkreis 2": "2nd heating circuit",
@@ -17,13 +22,14 @@
                     "Heizkreis 4": "4th heating circuit",
                     "Heizkreis 5": "5th heating circuit",
                     "Host": "Host/IP address",
-                    "Kennfeld-File": "Operation map file",
+                    "heat_pump_model": "Heat pump model",
+                    "controller_firmware": "Controller firmware",
+                    "Kennfeld-File": "Performance map (Kennfeld)",
                     "Name-Device-Prefix": "Name device prefix",
                     "Name-Topic-Prefix": "Name topic prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
                     "enable-webif": "Enable supplemental data via WebIF (WEM Lokal)?",
-                    "wsb_read_only": "WSB Modbus profile",
                     "Poll Heizkreis 1": "Retrieve heating circuit 1?",
                     "Poll Heizkreis 2": "Retrieve heating circuit 2?",
                     "Poll Heizkreis 3": "Retrieve heating circuit 3?",
@@ -36,6 +42,11 @@
             },
             "reconfigure": {
                 "description": "Please update your Modbus configuration parameters.",
+                "data_description": {
+                    "heat_pump_model": "Select the full model from the nameplate to set the Modbus profile.",
+                    "controller_firmware": "Select or enter the version, e.g. V5.2 R14. Unknown versions omit revision-specific readings.",
+                    "Kennfeld-File": "A selected file takes priority. Estimated heat output is unavailable without a matching map."
+                },
                 "data": {
                     "Device-Postfix": "Device suffix",
                     "Heizkreis 2": "2nd heating circuit",
@@ -43,13 +54,14 @@
                     "Heizkreis 4": "4th heating circuit",
                     "Heizkreis 5": "5th heating circuit",
                     "Host": "Host/IP address",
-                    "Kennfeld-File": "Operation map file",
+                    "heat_pump_model": "Heat pump model",
+                    "controller_firmware": "Controller firmware",
+                    "Kennfeld-File": "Performance map (Kennfeld)",
                     "Name-Device-Prefix": "Name device prefix",
                     "Name-Topic-Prefix": "Name topic prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
                     "enable-webif": "Enable supplemental data via WebIF (WEM Lokal)?",
-                    "wsb_read_only": "WSB Modbus profile",
                     "Use-Mockup-Data": "Use mock data for development?",
                     "Poll Heizkreis 1": "Retrieve heating circuit 1?",
                     "Poll Heizkreis 2": "Retrieve heating circuit 2?",
@@ -60,6 +72,24 @@
                     "Poll 2. Wärmeerzeuger": "Retrieve 2nd heat source?",
                     "Poll Statistik": "Retrieve statistics?"
                 }
+            }
+        }
+    },
+    "selector": {
+        "model": {
+            "options": {
+                "unknown": "Unknown (standard profile)",
+                "legacy_wsb": "WSB (existing profile)"
+            }
+        },
+        "firmware": {
+            "options": {
+                "unknown": "Unknown"
+            }
+        },
+        "kennfeld": {
+            "options": {
+                "auto": "Automatic by model"
             }
         }
     },

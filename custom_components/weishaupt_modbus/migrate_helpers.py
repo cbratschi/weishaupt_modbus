@@ -3,8 +3,12 @@
 from dataclasses import dataclass
 import logging
 
-from custom_components.weishaupt_modbus.configentry import MyConfigEntry, entity_identity
+from custom_components.weishaupt_modbus.configentry import (
+    MyConfigEntry,
+    entity_identity,
+)
 from custom_components.weishaupt_modbus.const import CONF, CONST, DeviceConstants
+from custom_components.weishaupt_modbus.profiles import use_wsb_profile
 
 # from homeassistant.components.device_tracker import config_entry
 from homeassistant.core import HomeAssistant
@@ -56,7 +60,7 @@ def migrate_entities(config_entry: MyConfigEntry, hass: HomeAssistant) -> None:
     prefix = config_entry.data.get(CONF.PREFIX)
 
     mac = entity_identity(config_entry)
-    preserve_legacy = config_entry.data.get(CONF.WSB_READ_ONLY, False)
+    preserve_legacy = use_wsb_profile(config_entry.data)
 
     entity_registry = er.async_get(hass)
     unique_id_migrations: dict[str, str] = {}

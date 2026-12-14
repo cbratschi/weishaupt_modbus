@@ -1,5 +1,6 @@
 """Config flow."""
 
+import re
 from typing import Any, override
 
 from aiofiles.os import scandir
@@ -24,6 +25,15 @@ from homeassistant.helpers.selector import (
 
 from .const import CONF, CONST
 from .kennfeld.kennfeld import get_filepath
+from .profiles import (
+    AUTO,
+    CPU_52_R14,
+    LEGACY_WSB,
+    MODEL_CURVES,
+    UNKNOWN,
+    selected_model,
+    use_wsb_profile,
+)
 
 
 async def build_kennfeld_list(hass: HomeAssistant) -> list[str]:
@@ -33,15 +43,12 @@ async def build_kennfeld_list(hass: HomeAssistant) -> list[str]:
     try:
         dir_iterator = await scandir(get_filepath(hass))
         kennfelder.extend(
-            item.name for item in dir_iterator if "kennfeld.json" in item.name
+            item.name for item in dir_iterator if item.name.endswith("kennfeld.json")
         )
     except OSError:
         pass
 
-    if not kennfelder:
-        kennfelder.append("weishaupt_wbb_kennfeld.json")
-
-    return kennfelder
+    return sorted(kennfelder)
 
 
 def validate_input(
@@ -58,6 +65,20 @@ def validate_input(
     validated_data = {
         CONF.HOST: host,
     }
+
+    if CONF.MODEL in data:
+        # Keep the profile flag in sync for older versions of the fork.
+        validated_data[CONF.WSB_READ_ONLY] = use_wsb_profile(data)
+    if CONF.FIRMWARE in data:
+        firmware = data[CONF.FIRMWARE].strip()
+        match = re.fullmatch(
+            r"(?:WWP-CPU COM\s+)?V?(\d+\.\d+)\s*R(?:ev\.?)?\s*(\d+)",
+            firmware,
+            re.IGNORECASE,
+        )
+        if match:
+            firmware = f"WWP-CPU COM V{match[1]} R{match[2]}"
+        validated_data[CONF.FIRMWARE] = firmware or UNKNOWN
 
     if validate_mac:
         mac = str(data.get(CONF.MAC, "")).strip()
@@ -87,6 +108,29 @@ class ConfigFlow(
         include_mac: bool = True,
     ) -> probatio.Schema:
         """Build the core configuration schema."""
+        model = selected_model(self._stored_data)
+        models = [UNKNOWN, *MODEL_CURVES]
+        if model == LEGACY_WSB:
+            models.insert(1, LEGACY_WSB)
+
+        observed = None
+        runtime = getattr(self._reconfigure_entry, "runtime_data", None)
+        if self._stored_data.get(CONF.CB_WEBIF) and runtime and runtime.wsb_coordinator:
+            observed = runtime.wsb_coordinator.controller_firmware
+        firmware = self._stored_data.get(CONF.FIRMWARE, UNKNOWN)
+        if firmware == UNKNOWN and observed:
+            firmware = observed
+        versions = [UNKNOWN, CPU_52_R14]
+        for version in (observed, firmware):
+            if version and version not in versions:
+                versions.append(version)
+
+        curve = self._stored_data.get(CONF.KENNFELD_FILE) or AUTO
+        curves = [AUTO, *await build_kennfeld_list(self.hass)]
+        if curve not in curves:
+            # A missing custom file can be restored without losing its selection.
+            curves.append(curve)
+
         return probatio.Schema(
             schema={
                 probatio.Required(
@@ -113,15 +157,25 @@ class ConfigFlow(
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
-                probatio.Optional(
-                    schema=CONF.KENNFELD_FILE,
-                    default=self._stored_data.get(
-                        CONF.KENNFELD_FILE,
-                        "weishaupt_wbb_kennfeld.json",
-                    ),
-                ): SelectSelector(
+                probatio.Optional(CONF.MODEL, default=model): SelectSelector(
                     SelectSelectorConfig(
-                        options=await build_kennfeld_list(self.hass),
+                        options=models,
+                        translation_key="model",
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Optional(CONF.FIRMWARE, default=firmware): SelectSelector(
+                    SelectSelectorConfig(
+                        options=versions,
+                        custom_value=True,
+                        translation_key="firmware",
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Optional(CONF.KENNFELD_FILE, default=curve): SelectSelector(
+                    SelectSelectorConfig(
+                        options=curves,
+                        translation_key="kennfeld",
                         mode=SelectSelectorMode.DROPDOWN,
                     )
                 ),
@@ -144,10 +198,6 @@ class ConfigFlow(
                 probatio.Optional(
                     schema=CONF.CB_WEBIF,
                     default=self._stored_data.get(CONF.CB_WEBIF, False),
-                ): BooleanSelector(),
-                probatio.Optional(
-                    schema=CONF.WSB_READ_ONLY,
-                    default=self._stored_data.get(CONF.WSB_READ_ONLY, False),
                 ): BooleanSelector(),
             }
         )

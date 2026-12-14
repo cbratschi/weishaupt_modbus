@@ -10,6 +10,11 @@
         },
         "step": {
             "user": {
+                "data_description": {
+                    "heat_pump_model": "Die vollständige Bezeichnung auf dem Typenschild bestimmt das Modbus-Profil.",
+                    "controller_firmware": "Version wählen oder eingeben, z. B. V5.2 R14. Bei unbekannter Version entfallen revisionsabhängige Werte.",
+                    "Kennfeld-File": "Eine gewählte Datei hat Vorrang. Fehlt ein passendes Kennfeld, bleibt die geschätzte Wärmeleistung unverfügbar."
+                },
                 "data": {
                     "Device-Postfix": "Ger\u00e4te-Postfix",
                     "Heizkreis 2": "2. Heizkreis",
@@ -17,13 +22,14 @@
                     "Heizkreis 4": "4. Heizkreis",
                     "Heizkreis 5": "5. Heizkreis",
                     "Host": "Host/IP-Adresse",
-                    "Kennfeld-File": "Kennfeld Dateiname",
+                    "heat_pump_model": "Wärmepumpenmodell",
+                    "controller_firmware": "Regler-Firmware",
+                    "Kennfeld-File": "Kennfeld",
                     "Name-Device-Prefix": "Name Ger\u00e4te-Prefix",
                     "Name-Topic-Prefix": "Name Topic-Prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
                     "enable-webif": "Zusätzliche Daten über WebIF (WEM Lokal) aktivieren?",
-                    "wsb_read_only": "WSB-Modbus-Profil",
                     "Poll Heizkreis 1": "Heizkreis 1 abrufen?",
                     "Poll Heizkreis 2": "Heizkreis 2 abrufen?",
                     "Poll Heizkreis 3": "Heizkreis 3 abrufen?",
@@ -36,6 +42,11 @@
             },
             "reconfigure": {
                 "description": "Bitte aktualisieren Sie Ihre Modbus-Konfigurationsparameter.",
+                "data_description": {
+                    "heat_pump_model": "Die vollständige Bezeichnung auf dem Typenschild bestimmt das Modbus-Profil.",
+                    "controller_firmware": "Version wählen oder eingeben, z. B. V5.2 R14. Bei unbekannter Version entfallen revisionsabhängige Werte.",
+                    "Kennfeld-File": "Eine gewählte Datei hat Vorrang. Fehlt ein passendes Kennfeld, bleibt die geschätzte Wärmeleistung unverfügbar."
+                },
                 "data": {
                     "Device-Postfix": "Ger\u00e4te-Postfix",
                     "Heizkreis 2": "2. Heizkreis",
@@ -43,13 +54,14 @@
                     "Heizkreis 4": "4. Heizkreis",
                     "Heizkreis 5": "5. Heizkreis",
                     "Host": "Host/IP-Adresse",
-                    "Kennfeld-File": "Kennfeld Dateiname",
+                    "heat_pump_model": "Wärmepumpenmodell",
+                    "controller_firmware": "Regler-Firmware",
+                    "Kennfeld-File": "Kennfeld",
                     "Name-Device-Prefix": "Name Ger\u00e4te-Prefix",
                     "Name-Topic-Prefix": "Name Topic-Prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
                     "enable-webif": "Zusätzliche Daten über WebIF (WEM Lokal) aktivieren?",
-                    "wsb_read_only": "WSB-Modbus-Profil",
                     "Use-Mockup-Data": "Mockup-Daten f\u00fcr die Entwicklung verwenden?",
                     "Poll Heizkreis 1": "Heizkreis 1 abrufen?",
                     "Poll Heizkreis 2": "Heizkreis 2 abrufen?",
@@ -60,6 +72,24 @@
                     "Poll 2. W\u00e4rmeerzeuger": "W\u00e4rmeerzeuger 2 abrufen?",
                     "Poll Statistik": "Statistik abrufen?"
                 }
+            }
+        }
+    },
+    "selector": {
+        "model": {
+            "options": {
+                "unknown": "Unbekannt (Standardprofil)",
+                "legacy_wsb": "WSB (bisheriges Profil)"
+            }
+        },
+        "firmware": {
+            "options": {
+                "unknown": "Unbekannt"
+            }
+        },
+        "kennfeld": {
+            "options": {
+                "auto": "Automatisch nach Modell"
             }
         }
     },
