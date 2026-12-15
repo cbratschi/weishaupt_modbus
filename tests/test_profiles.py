@@ -67,8 +67,8 @@ async def test_manual_map_and_device_details(hass: HomeAssistant) -> None:
     entry.runtime_data = SimpleNamespace(powermap=power, wsb_coordinator=None)
     description = next(e for e in get_entities(entry) if e.key == "thermal_power")
     sensor = WeishauptSensor(SimpleNamespace(), description, entry)
-    assert sensor.device_info["model"] == WSB_8
-    assert sensor.device_info["sw_version"] == CPU_52_R14
+    assert sensor.device_info.model == WSB_8
+    assert sensor.device_info.sw_version == CPU_52_R14
     assert (
         sensor.extra_state_attributes["kennfeld_file"]
         == "weishaupt_wsb8_armea_kennfeld.json"
@@ -76,7 +76,7 @@ async def test_manual_map_and_device_details(hass: HomeAssistant) -> None:
     entry.runtime_data.wsb_coordinator = SimpleNamespace(
         controller_firmware="WWP-CPU COM V5.2 R15"
     )
-    assert sensor.device_info["sw_version"] == "WWP-CPU COM V5.2 R15"
+    assert sensor.device_info.sw_version == "WWP-CPU COM V5.2 R15"
     assert sensor.unique_id == "example_heat_pump_thermal_power"
 
 

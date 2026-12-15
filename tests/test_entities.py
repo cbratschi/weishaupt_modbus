@@ -27,6 +27,7 @@ from custom_components.weishaupt_modbus.modbus.entities import (
     WeishauptSelect,
     WeishauptSensor,
 )
+from homeassistant.helpers.typing import UNDEFINED
 
 
 def create_entity(updated: set[str], coordinator_available: bool = True):
@@ -82,13 +83,13 @@ def test_entity_device_info():
 
     device_info = entity.device_info
 
-    assert device_info["identifiers"] == {
+    assert device_info.identifiers == {
         (CONST.DOMAIN, "AA:BB:CC:DD:EE:FF_second_heat_source")
     }
-    assert device_info["translation_key"] == "dev_second_heat_source"
-    assert "sw_version" not in device_info
-    assert "model" not in device_info
-    assert device_info["manufacturer"] == "Weishaupt"
+    assert device_info.translation_key == "dev_second_heat_source"
+    assert device_info.sw_version is UNDEFINED
+    assert device_info.model is UNDEFINED
+    assert device_info.manufacturer == "Weishaupt"
 
 
 def create_sensor_entity(

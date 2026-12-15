@@ -90,12 +90,12 @@ class WeishauptEntity(CoordinatorEntity[WeishauptCoordinator]):
         )
         model = entry.data.get(CONF.MODEL)
         if model is not None:
-            info["model"] = model if model in MODEL_CURVES else None
+            info.model = model if model in MODEL_CURVES else None
         firmware = entry.data.get(CONF.FIRMWARE)
         if firmware:
-            info["sw_version"] = firmware if firmware != UNKNOWN else None
+            info.sw_version = firmware if firmware != UNKNOWN else None
         if webif is not None and webif.controller_firmware is not None:
-            info["sw_version"] = webif.controller_firmware
+            info.sw_version = webif.controller_firmware
         return info
 
 
