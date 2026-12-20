@@ -11,6 +11,9 @@ from custom_components.weishaupt_modbus.const import CONF, CONST
 from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap
 from custom_components.weishaupt_modbus.modbus.descriptions.all import get_entities
 from custom_components.weishaupt_modbus.modbus.entities import WeishauptSensor
+from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
+    Weishaupt,
+)
 from custom_components.weishaupt_modbus.profiles import (
     AUTO,
     CPU_52_R14,
@@ -246,3 +249,30 @@ async def test_manual_file_failure(hass: HomeAssistant, contents: str | None) ->
     power = PowerMap(SimpleNamespace(data=data), hass)
     await power.initialize()
     assert power.map(0, 350) is None
+
+
+async def test_estimate_from_raw_registers(hass: HomeAssistant) -> None:
+    """Check raw tenths through the Modbus decoder, WSB 8 map and HA sensor."""
+
+    class Controller:
+        async def read_input_registers(self, address: int, count: int) -> list[int]:
+            values = {30002: 70, 33103: 16, 33104: 370}
+            return [values.get(i, 0) for i in range(address, address + count)]
+
+    data = {CONF.MAC: "example", CONF.MODEL: WSB_8, CONF.KENNFELD_FILE: AUTO}
+    entry = SimpleNamespace(data=data)
+    power = PowerMap(entry, hass)
+    await power.initialize()
+    entry.runtime_data = SimpleNamespace(powermap=power, wsb_coordinator=None)
+    device = Weishaupt(Controller(), ["system", "heat_pump"], wsb_read_only=True)
+    report = await device.async_update()
+    assert not report.failed
+    coordinator = SimpleNamespace(device=device, data=report, last_update_success=True)
+    desc = next(e for e in get_entities(entry) if e.key == "thermal_power")
+    sensor = WeishauptSensor(coordinator, desc, entry)
+    assert device.system_input.intake_temperature == 7
+    assert device.heat_pump_input.flow_temperature == 37
+    assert sensor.available
+    assert sensor.native_value == pytest.approx(1257.5568)
+    coordinator.data = SimpleNamespace(updated={"heat_pump"})
+    assert not sensor.available

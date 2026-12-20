@@ -245,8 +245,8 @@ def test_sensor_calculated_value_no_power_map_result():
     assert entity.native_value is None
 
     entity.coordinator.config_entry.runtime_data.powermap.map.assert_called_once_with(
-        10.0,
-        35.0,
+        100.0,
+        350.0,
     )
 
 
@@ -262,8 +262,8 @@ def test_sensor_calculated_value():
     assert entity.native_value == 4.0
 
     entity.coordinator.config_entry.runtime_data.powermap.map.assert_called_once_with(
-        10.0,
-        35.0,
+        100.0,
+        350.0,
     )
 
 

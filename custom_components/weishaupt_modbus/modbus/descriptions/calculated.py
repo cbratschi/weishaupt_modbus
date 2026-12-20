@@ -25,10 +25,8 @@ def calculate_thermal_power(
     if power_request is None or intake_temperature is None or flow_temperature is None:
         return None
 
-    power = powermap.map(
-        intake_temperature,
-        flow_temperature,
-    )
+    # Modbus decoded both temperatures to °C. PowerMap uses tenths of °C.
+    power = powermap.map(intake_temperature * 10, flow_temperature * 10)
 
     if power is None:
         return None
