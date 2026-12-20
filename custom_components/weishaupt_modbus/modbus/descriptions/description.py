@@ -3,11 +3,22 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import TYPE_CHECKING
 
-from ...kennfeld.kennfeld import PowerMap
-from ..coordinator import WeishauptCoordinator
-from ..weishaupt_modbus_client.model.device import Weishaupt
+from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
+    Weishaupt,
+)
+
 from .params import NumberParams, SensorParams
+
+if TYPE_CHECKING:
+    from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap
+    from custom_components.weishaupt_modbus.modbus.coordinator import (
+        WeishauptCoordinator,
+    )
+
+
+type CalculatedValue = Callable[[WeishauptCoordinator, PowerMap], float | None]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -18,13 +29,7 @@ class SensorDescription:
     report_name: str
     params: SensorParams
     value_fn: Callable[[Weishaupt], float | str | None]
-    calculated_value_fn: (
-        Callable[
-            [WeishauptCoordinator, PowerMap],
-            float | None,
-        ]
-        | None
-    ) = None
+    calculated_value_fn: CalculatedValue | None = None
     update_report: str | None = None
     translation_key: str | None = None
 

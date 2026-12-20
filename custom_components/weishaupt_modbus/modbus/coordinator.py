@@ -2,14 +2,16 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, override
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
+from .descriptions.stats import DAILY_SNAPSHOTS
 from .weishaupt_modbus_client.model.device import Weishaupt
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +50,8 @@ class WeishauptCoordinator(DataUpdateCoordinator[UpdateReport]):
         self.device = device
         self._mcu_lock = mcu_lock
         self.failed_reports: dict[str, str] = {}
+        self.statistics_day: datetime | None = None
+        self.yesterday: dict[str, float | str | None] = {}
 
     async def async_write_setting[Setting: (float, int)](
         self, setter: Callable[[Weishaupt, Setting], Awaitable[None]], value: Setting
@@ -61,7 +65,10 @@ class WeishauptCoordinator(DataUpdateCoordinator[UpdateReport]):
     async def _async_update_data(self) -> UpdateReport:
         """Update the Weishaupt device."""
         async with self._mcu_lock:
+            started = dt_util.now()
             report = await self.device.async_update()
+            if "statistics" in report.updated:
+                self._capture_yesterday(started)
 
         failed = {name: type(error).__name__ for name, error in report.failed.items()}
         changed = failed != self.failed_reports
@@ -78,3 +85,17 @@ class WeishauptCoordinator(DataUpdateCoordinator[UpdateReport]):
             _LOGGER.info("All Weishaupt Modbus reports recovered")
 
         return report
+
+    def _capture_yesterday(self, started: datetime) -> None:
+        """Pair the seven readings with the local day on which they are published."""
+        day = dt_util.start_of_local_day()
+        # The controller was observed rolling over about 30 s after HA midnight.
+        # Keep the preceding pair through the transition or a straddling poll.
+        if started < day + timedelta(minutes=1):
+            return
+        if self.statistics_day is not None and day < self.statistics_day:
+            return
+        self.yesterday = {
+            desc.key: desc.value_fn(self.device) for desc in DAILY_SNAPSHOTS
+        }
+        self.statistics_day = day

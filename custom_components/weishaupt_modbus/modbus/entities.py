@@ -1,5 +1,6 @@
 """Entity classes used in this integration."""
 
+from datetime import datetime
 from typing import TYPE_CHECKING, override
 
 from custom_components.weishaupt_modbus.configentry import (
@@ -26,6 +27,7 @@ from .descriptions.description import (
     SelectDescription,
     SensorDescription,
 )
+from .descriptions.stats import DAILY_ENERGY
 
 if TYPE_CHECKING:
     import logging
@@ -131,7 +133,9 @@ class WeishauptSensor(WeishauptEntity, SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Only publish calculated power when its map and inputs are available."""
+        """Require a completed snapshot or valid map inputs where applicable."""
+        if self.description.params is DAILY_ENERGY:
+            return super().available and self.native_value is not None
         return super().available and (
             self.description.calculated_value_fn is None
             or self.native_value is not None
@@ -139,9 +143,20 @@ class WeishauptSensor(WeishauptEntity, SensorEntity):
 
     @property
     @override
+    def last_reset(self) -> datetime | None:
+        """Keep one stable reset per daily report, including equal consecutive days."""
+        if self.description.params is DAILY_ENERGY:
+            return self.coordinator.statistics_day
+        return super().last_reset
+
+    @property
+    @override
     def native_value(self) -> float | str | None:
         """Return the sensor value."""
         value: float | str | None
+
+        if self.description.params is DAILY_ENERGY:
+            return self.coordinator.yesterday.get(self.description.key)
 
         if self.description.calculated_value_fn is not None:
             value = self.description.calculated_value_fn(
