@@ -37,22 +37,13 @@ HEATING_CIRCUIT = f"{INFO_MENU},06"
 MAIN_HEATER = f"{ROOT}?stack=07"
 MAIN_HEATING_CIRCUIT = f"{ROOT}?stack=08"
 _STANDARD_ORDER = [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
-_LATE_PUMP_ORDER = [HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER]
-_EXPERIMENT_PROFILES = wsb._WARM_POLL_PROFILES
+_PRODUCTION_GAP = wsb._EXPORT_GAP_SECONDS
 
 
 @pytest.fixture(autouse=True)
-def standard_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep existing recovery cases on the production control schedule."""
-    monkeypatch.setattr(wsb, "_WARM_POLL_PROFILES", _EXPERIMENT_PROFILES[:1])
-
-
-@pytest.fixture
-def experiment_order(
-    monkeypatch: pytest.MonkeyPatch, standard_order: None
-) -> None:
-    """Use all four profiles for causal comparison and wire tests."""
-    monkeypatch.setattr(wsb, "_WARM_POLL_PROFILES", _EXPERIMENT_PROFILES)
+def isolate_recovery_delays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep recovery timing fixtures independent of the inter-page gap."""
+    monkeypatch.setattr(wsb, "_EXPORT_GAP_SECONDS", 0)
 
 
 def link(path: str, label: str) -> str:
@@ -598,8 +589,8 @@ _HEADER_ONLY = "<html><body><p>WWP-CPU COM V5.2 Rev. 14</p></body></html>"
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cause", ["first_two_slots", "pump_and_e1_pages"])
-@pytest.mark.usefixtures("experiment_order", "skip_recovery_wait")
-async def test_reordering_distinguishes_slot_failures_from_bad_pages(
+@pytest.mark.usefixtures("skip_recovery_wait")
+async def test_standard_order_recovers_transient_but_not_persistent_failures(
     tmp_path: Path, cause: str
 ) -> None:
     """Exercise both hypotheses against otherwise identical controller data."""
@@ -632,13 +623,13 @@ async def test_reordering_distinguishes_slot_failures_from_bad_pages(
         assert len(requests) == 7 and len(coordinator.data) == 26
         warm = True
 
-        for order in (_STANDARD_ORDER, _LATE_PUMP_ORDER):
+        for _ in range(2):
             requests.clear()
             failing.clear()
             await coordinator.async_refresh()
-            assert requests[:4] == order
+            assert requests[:4] == _STANDARD_ORDER
             if cause == "first_two_slots":
-                assert failing == order[:2]
+                assert failing == _STANDARD_ORDER[:2]
                 assert len(coordinator.data) == 26
                 assert len(requests) == api.requests_sent == 6
             else:
@@ -646,13 +637,17 @@ async def test_reordering_distinguishes_slot_failures_from_bad_pages(
                 assert len(coordinator.data) == 20
                 assert len(requests) == api.requests_sent == 7
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("needs_render_gap", [False, True])
-@pytest.mark.usefixtures("experiment_order")
-async def test_experiment_wider_gap_keeps_modbus_and_wire_budget(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, needs_render_gap: bool
+async def test_fixed_gap_keeps_modbus_and_wire_budget(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    needs_render_gap: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Use real HTTP hooks with synthetic time and verify all four profiles."""
+    """Use real HTTP hooks with synthetic time and verify successive polls."""
+    monkeypatch.setattr(wsb, "_EXPORT_GAP_SECONDS", _PRODUCTION_GAP)
     pages = WemPages(asyncio.Lock())
     populate_all_wem_reports(pages)
     wire: list[tuple[str, str, float]] = []
@@ -703,12 +698,11 @@ async def test_experiment_wider_gap_keeps_modbus_and_wire_budget(
             assert len(wire) == 7
             warm = True
 
-            for index, (name, _reports, gap) in enumerate(_EXPERIMENT_PROFILES):
+            for index in range(4):
                 wire.clear()
                 started = now
                 expire = index == 3 and not needs_render_gap
                 await coordinator.async_refresh()
-                expected = _LATE_PUMP_ORDER if index % 2 else _STANDARD_ORDER
                 if expire:
                     assert len(wire) == api.requests_sent == 7
                     assert wire[1:3] == [
@@ -716,25 +710,20 @@ async def test_experiment_wider_gap_keeps_modbus_and_wire_budget(
                         ("GET", "/home.html", started),
                     ]
                     exports = wire[3:]
-                elif needs_render_gap and not gap:
-                    assert len(wire) == api.requests_sent == 7
-                    assert [path for _, path, _ in wire[:4]] == expected
-                    assert len(coordinator.data) == 26
-                    continue
                 else:
                     assert len(wire) == api.requests_sent == 4
                     exports = wire
-                assert [path for _, path, _ in exports] == expected
+                assert [path for _, path, _ in exports] == _STANDARD_ORDER
                 assert [timestamp - started for _, _, timestamp in exports] == [
-                    0, gap, 2 * gap, 3 * gap
+                    0, 3, 6, 9
                 ]
                 assert len(coordinator.data) == 26
                 assert (
-                    f"({name}) used {len(wire)} HTTP requests and got 26 fields"
+                    f"(longer_gap) used {len(wire)} HTTP requests and got 26 fields"
                     in caplog.text
                 )
 
-    assert modbus_turns == (12 if needs_render_gap else 6)
+    assert modbus_turns == 12
 
 
 @pytest.mark.asyncio
@@ -981,7 +970,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     } == {STATE_UNAVAILABLE}
 
     await coordinator.async_refresh()
-    confirmed_at = coordinator.last_read_at
+    confirmed_at = coordinator.verified_at.copy()
     fresh_values = dict(coordinator.data)
     assert len(fresh_values) == 26
     unverified = entities.keys() - fresh_values.keys()
@@ -1007,7 +996,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
         state = hass.states.get(sensor.entity_id)
         assert state.state != STATE_UNAVAILABLE
         assert state.attributes["wem_stale"] is True
-        assert state.attributes["wem_last_verified"] == confirmed_at
+        assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
     flow = hass.states.get(entities["actual_flow_rate"].entity_id)
     assert flow.attributes["wem_stale"] is False
     assert flow.state == "1.3"
@@ -1026,7 +1015,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
             assert state.state != STATE_UNAVAILABLE
             assert state.attributes["wem_stale"] is True
             if key in dropped:
-                assert state.attributes["wem_last_verified"] == confirmed_at
+                assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
         for key in unverified:
             assert hass.states.get(entities[key].entity_id).state == STATE_UNAVAILABLE
 
@@ -1053,7 +1042,7 @@ async def test_wem_restores_native_values_from_storage(
     coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
     platform = await add_wem_sensors(hass, coordinator, entry)
     await coordinator.async_refresh()
-    confirmed_at = coordinator.last_read_at
+    confirmed_at = coordinator.verified_at.copy()
     assert len(coordinator.data) == 26
     registry_ids = {
         key: sensor.registry_entry.id for key, sensor in platform.entities.items()
@@ -1079,7 +1068,7 @@ async def test_wem_restores_native_values_from_storage(
             assert type(sensor.native_value) is type(expected)
             assert state.state != STATE_UNAVAILABLE
             assert state.attributes["wem_stale"] is True
-            assert state.attributes["wem_last_verified"] == confirmed_at
+            assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
         else:
             assert sensor.native_value is None
             assert state.state == STATE_UNAVAILABLE
@@ -1263,3 +1252,49 @@ async def test_busy_controller_aborts_without_render_wait(tmp_path: Path) -> Non
     assert api.requests == [PUMP]
     assert not coordinator.last_update_success
     wait.assert_not_called()
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
+async def test_confirmation_belongs_to_each_page(tmp_path: Path) -> None:
+    """An E1 retry must not re-date the pump or other Info fields."""
+    api, coordinator = await setup_wem(tmp_path)
+    api.next_response[HEATER] = _HEADER_ONLY
+    start = wsb.dt_util.utcnow()
+    with patch.object(
+        wsb.dt_util, "utcnow",
+        side_effect=lambda: start + timedelta(seconds=len(api.requests) * 30),
+    ):
+        await coordinator.async_refresh()
+    assert api.requests == [*_STANDARD_ORDER, HEATER]
+    for key, index in (
+        ("pump_regulation_heating", 1),
+        ("compressor_frequency_actual", 3),
+        ("electric_heater_1_operating_hours", 5),
+    ):
+        assert coordinator.verified_at[key] == (
+            start + timedelta(seconds=index * 30)
+        ).isoformat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("skip_recovery_wait")
+async def test_retry_confirms_only_returned_fields(tmp_path: Path) -> None:
+    """Combine partial pages while retaining each original confirmation."""
+    api, coordinator = await setup_wem(tmp_path)
+    api.next_response[HEAT_PUMP] = info("Ist Frequenz Verdichter", "22 Hz")
+    api.pages[HEAT_PUMP] = info("Volumenstrom", "1.2 m³/h")
+    start = wsb.dt_util.utcnow()
+    with patch.object(
+        wsb.dt_util, "utcnow",
+        side_effect=lambda: start + timedelta(seconds=len(api.requests) * 30),
+    ):
+        await coordinator.async_refresh()
+    assert api.requests == [*_STANDARD_ORDER, HEAT_PUMP]
+    assert coordinator.data["compressor_frequency_actual"] == 22
+    assert coordinator.data["actual_flow_rate"] == 1.2
+    assert coordinator.verified_at["compressor_frequency_actual"] == (
+        start + timedelta(seconds=90)
+    ).isoformat()
+    assert coordinator.verified_at["actual_flow_rate"] == (
+        start + timedelta(seconds=150)
+    ).isoformat()

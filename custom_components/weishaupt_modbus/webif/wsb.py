@@ -351,23 +351,12 @@ _E1_REPORT = ("2. WEZ", _hour_values)
 _HEAT_PUMP_REPORT = ("Wärmepumpe", _heat_pump_values)
 _HEATING_CIRCUIT_REPORT = ("Heizkreis", _heating_circuit_values)
 type _ReportParser = Callable[[BeautifulSoup], dict[str, int | float | str]]
-type _ReportPages = tuple[tuple[str, tuple[tuple[str, _ReportParser], ...]], ...]
 
 _REPORT_PAGES = (
     ("Wärmepumpe", (_PUMP_REPORT,)),
     ("Info", (_E1_REPORT, _HEAT_PUMP_REPORT, _HEATING_CIRCUIT_REPORT)),
 )
-_LATE_PUMP_REPORT_PAGES = (
-    ("Info", (_HEAT_PUMP_REPORT, _HEATING_CIRCUIT_REPORT)),
-    ("Wärmepumpe", (_PUMP_REPORT,)),
-    ("Info", (_E1_REPORT,)),
-)
-_WARM_POLL_PROFILES = (
-    ("standard", _REPORT_PAGES, 0),
-    ("pump_e1_late", _LATE_PUMP_REPORT_PAGES, 0),
-    ("longer_gap", _REPORT_PAGES, 3),
-    ("pump_e1_late_longer_gap", _LATE_PUMP_REPORT_PAGES, 3),
-)
+_EXPORT_GAP_SECONDS = 3.0
 _REPORT_KEYS = frozenset(
     (parent, child) for parent, pages in _REPORT_PAGES for child, _ in pages
 )
@@ -452,9 +441,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         self.api = api
         self.mcu_lock = mcu_lock
         self.controller_firmware: str | None = None
-        self.last_read_at: str | None = None
+        self.verified_at: dict[str, str] = {}
         self._poll_number = 0
-        self._warm_poll_number = 0
         self._routes: dict[tuple[str, str], _ReportRoute] = {}
         self._last_partial_poll: str | None = None
         self._shutdown_started = asyncio.Event()
@@ -593,13 +581,8 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         started = self.hass.loop.time()
         self._poll_number += 1
         warm = self._routes.keys() >= _REPORT_KEYS
-        if warm:
-            profile, reports, gap = _WARM_POLL_PROFILES[
-                self._warm_poll_number % len(_WARM_POLL_PROFILES)
-            ]
-            self._warm_poll_number += 1
-        else:
-            profile, reports, gap = "discovery", _REPORT_PAGES, 0
+        profile = "longer_gap" if warm else "discovery"
+        gap = _EXPORT_GAP_SECONDS if warm else 0
         _LOGGER.debug("WSB WEM poll %d starts (%s)", self._poll_number, profile)
 
         incomplete_replies: Counter[str] = Counter()
@@ -627,6 +610,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             return page
 
         values: dict[str, int | float | str] = {}
+        verified_at: dict[str, str] = {}
         interruption = None
         try:
             # A warm poll can spend all spare calls on incomplete leaves.
@@ -636,7 +620,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                 await self._restore_routes(firmware)
                 expected.update({key: route.fields for key, route in self._routes.items()})
             await self._read_reports(
-                get_page, root, values, incomplete_replies, started, reports=reports
+                get_page, root, values, incomplete_replies, started, verified_at=verified_at
             )
         except _REPORT_FAILURES as err:
             # Further requests after a transport failure can wait through the
@@ -695,7 +679,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             )
         self._last_partial_poll = detail
         await self._save_routes(values)
-        self.last_read_at = dt_util.utcnow().isoformat()
+        self.verified_at = verified_at
         return values
 
     async def _wait_for_export_render(self, delay: float) -> None:
@@ -714,7 +698,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         incomplete_replies: Counter[str],
         started: float,
         *,
-        reports: _ReportPages,
+        verified_at: dict[str, str],
     ) -> None:
         """Read known pages and retry incomplete reports within the poll budget."""
         retry: list[
@@ -741,7 +725,10 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                 api.requests_sent + 1 if api is not None else 0,
             )
             page = await get_page(path)
+            # A later retry may supply only some keys from this page.
+            received_at = dt_util.utcnow().isoformat()
             current = parse(page)
+            verified_at.update(dict.fromkeys(current, received_at))
             if known_fields and (missing := known_fields.difference(values, current)):
                 kind = _incomplete_reply_kind(page, bool(current))
                 incomplete_replies[kind] += 1
@@ -761,7 +748,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                     await self._wait_for_export_render(delay)
             return current
 
-        for first, pages in reports:
+        for first, pages in _REPORT_PAGES:
             section = None
             if root is not None and any(
                 (first, second) not in self._routes for second, _ in pages
@@ -941,7 +928,7 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
         return None
 
     def _remember_current_reading(self) -> None:
-        verified_at = self.coordinator.last_read_at
+        verified_at = self.coordinator.verified_at.get(self.field.key)
         if (value := self._current_reading) is not None and verified_at is not None:
             self._verified_reading = _VerifiedReading(value, verified_at, self._source)
 
