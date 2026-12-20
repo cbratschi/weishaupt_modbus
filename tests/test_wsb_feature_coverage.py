@@ -477,7 +477,13 @@ async def test_wsb_unload_waits_for_active_wem_request_without_starting_another(
         await release.wait()
         return SimpleNamespace(status_code=200, text=links)
 
-    api = SimpleNamespace(_request=AsyncMock(side_effect=request), close=AsyncMock())
+    api = SimpleNamespace(
+        _request=AsyncMock(side_effect=request),
+        close=AsyncMock(),
+        begin_poll=lambda: None,
+        requests_sent=0,
+        export_requests=0,
+    )
     coordinator = WsbWebifCoordinator(
         HomeAssistant(str(tmp_path)), api, asyncio.Lock()
     )

@@ -370,7 +370,7 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
     webif_api = MagicMock()
 
     webif_coordinator = MagicMock()
-    webif_coordinator.async_config_entry_first_refresh = AsyncMock()
+    webif_coordinator.async_refresh = AsyncMock()
     wsb_coordinator = MagicMock()
     wsb_coordinator.async_refresh = AsyncMock()
     tasks = []
@@ -430,6 +430,7 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
     assert result is True
 
     webif_options = {"request_delay": 1.0} if wsb_profile else {}
+    webif_options.update(normalized=True, wait_on_cooldown=False)
     mock_webif.assert_called_once_with(
         ip="192.168.1.100",
         user="admin",
@@ -451,7 +452,7 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
     else:
         mock_wsb_coordinator.assert_not_called()
         mock_webif_coordinator.assert_called_once()
-        webif_coordinator.async_config_entry_first_refresh.assert_awaited_once()
+        webif_coordinator.async_refresh.assert_awaited_once()
         assert entry.runtime_data.wsb_coordinator is None
         assert entry.runtime_data.webif_coordinator is webif_coordinator
 

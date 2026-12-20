@@ -64,6 +64,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
             ip=entry.data[CONF.HOST],
             user=entry.data[CONF.USERNAME],
             password=entry.data[CONF.PASSWORD],
+            normalized=True,
+            wait_on_cooldown=False,
             **webif_options,
         )
 
@@ -74,7 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
                 entry=entry,
                 mcu_lock=mcu_lock,
             )
-            await webif_coordinator.async_config_entry_first_refresh()
+            await webif_coordinator.async_refresh()
 
     if wsb_read_only and webif_api is not None:
         wsb_coordinator = WsbWebifCoordinator(

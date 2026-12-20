@@ -7,11 +7,10 @@ from typing import Any, override
 
 from weishaupt_webif_api import WebifConnection, WeishauptWebifError
 
+from custom_components.weishaupt_modbus.const import CONF
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-
-from ...weishaupt_modbus.const import CONF
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +34,7 @@ class WeishauptWebifCoordinator(
             name="Weishaupt WebIF",
             update_interval=timedelta(seconds=10),
             always_update=True,
+            config_entry=entry,
         )
 
         self.api = api
@@ -63,7 +63,7 @@ class WeishauptWebifCoordinator(
 
         category_to_poll = self._category_queue.pop(0)
 
-        delay = self.api._request_delay
+        delay = self.api.request_delay
         timeout_budget = delay + 15.0
 
         try:

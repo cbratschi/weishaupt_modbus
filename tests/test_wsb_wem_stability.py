@@ -98,6 +98,10 @@ class WemPages:
             HEATING_CIRCUIT: info("AT Mittelwert", "7 °C"),
         }
 
+    def begin_poll(self) -> None:
+        """Reset the synthetic export budget."""
+        self.requests_sent = self.export_requests = 0
+
     async def _request(self, method: str, path: str) -> SimpleNamespace:
         """Serve only serialized read requests."""
         assert self.lock.locked()

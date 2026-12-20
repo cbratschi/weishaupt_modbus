@@ -398,8 +398,17 @@ def wsb_route_store(hass: HomeAssistant, entry_id: str) -> Store[_SavedRoutes]:
 class WsbWebifConnection(WebifConnection):
     """Limit all WSB requests on the wire, including login and redirects."""
 
-    requests_sent = 0
+    _poll_sends = 0
     export_requests = 0
+
+    def begin_poll(self) -> None:
+        """Direct export requests bypass the library's update_all budget."""
+        self._poll_sends = self.export_requests = 0
+
+    @property
+    def requests_sent(self) -> int:
+        """Count actual wire sends for this export poll only."""
+        return self._poll_sends
 
     async def _get_client(self) -> AsyncClient:
         client = await super()._get_client()
@@ -411,7 +420,7 @@ class WsbWebifConnection(WebifConnection):
     async def _count_request(self, request: Request) -> None:
         if self.requests_sent >= _MAX_HTTP_REQUESTS:
             raise _HttpBudgetExhausted
-        self.requests_sent += 1
+        self._poll_sends += 1
         _LOGGER.debug(
             "WSB WEM sends HTTP request %d (%s)", self.requests_sent, request.method
         )
@@ -577,7 +586,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         if api is None:
             return {}
 
-        api.requests_sent = api.export_requests = 0
+        api.begin_poll()
         started = self.hass.loop.time()
         self._poll_number += 1
         warm = self._routes.keys() >= _REPORT_KEYS
