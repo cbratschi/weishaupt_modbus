@@ -6,26 +6,32 @@ from datetime import timedelta
 import logging
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from httpx import AsyncClient, MockTransport, Request, Response
 import pytest
 from weishaupt_webif_api.exceptions import ConnectionTimeoutError
+import yaml
 
+from custom_components.weishaupt_modbus import sensor as sensor_platform
 from custom_components.weishaupt_modbus.const import CONF, CONST
 from custom_components.weishaupt_modbus.webif import wsb
 from custom_components.weishaupt_modbus.webif.wsb import (
     WSB_FIELDS,
     WsbWebifConnection,
     WsbWebifCoordinator,
+    WsbWebifOverview,
     WsbWebifSensor,
     wsb_route_store,
 )
+from homeassistant.components.recorder.db_schema import StateAttributes
+from homeassistant.components.sensor import recorder
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import restore_state
 from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.template import Template
 
 ROOT = "/settings_export.html"
 PUMP_MENU = f"{ROOT}?stack=01"
@@ -946,25 +952,175 @@ async def add_wem_sensors(
     # Register the test entry without starting the separate Modbus platform.
     hass.config_entries._entries[entry.entry_id] = entry
     platform.config_entry = entry
-    sensors = [WsbWebifSensor(coordinator, entry, field) for field in WSB_FIELDS]
+    entry.runtime_data = SimpleNamespace(
+        weishaupt_coordinator=None, wsb_coordinator=coordinator, webif_coordinator=None
+    )
+    sensors = []
+    with patch.object(sensor_platform, "get_entities", return_value=[]):
+        await sensor_platform.async_setup_entry(hass, entry, sensors.extend)
+    assert sum(isinstance(s, WsbWebifOverview) for s in sensors) == 1
     for sensor in sensors:
-        sensor.entity_id = f"sensor.wem_{sensor.field.key}"
+        if isinstance(sensor, WsbWebifSensor):
+            sensor.entity_id = f"sensor.wem_{sensor.field.key}"
     await platform.async_add_entities(sensors)
-    assert len(platform.entities) == len(WSB_FIELDS)
+    assert len(platform.entities) == len(WSB_FIELDS) + 1
     return platform
+
+
+OVERVIEW = "sensor.weishaupt_wem_overview"
+
+
+async def display_rows(hass: HomeAssistant, expected: str) -> dict:
+    """Let the batched overview write finish and check the HA representation."""
+    await asyncio.sleep(0)
+    state = hass.states.get(OVERVIEW)
+    assert state.state == expected
+    assert "state_class" not in state.attributes
+    stored = StateAttributes.shared_attrs_bytes_from_event(
+        SimpleNamespace(data={"new_state": state}), None
+    )
+    assert b"wem_readings" not in stored
+    return state.attributes["wem_readings"]
+
+
+def compile_window(hass: HomeAssistant, rows: list[State]) -> dict:
+    """Use HA's sensor compiler with one history window and no persistent DB."""
+    entity_id = rows[-1].entity_id
+    start = rows[0].last_updated + timedelta(seconds=1)
+    with (
+        patch.object(recorder, "_get_sensor_states", return_value=[rows[-1]]),
+        patch.object(recorder, "get_instance"),
+        patch.object(
+            recorder.history,
+            "get_full_significant_states_with_session",
+            return_value={entity_id: rows},
+        ),
+        patch.object(recorder.statistics, "get_metadata_with_session", return_value={}),
+        patch.object(
+            recorder.statistics,
+            "get_latest_short_term_statistics_with_session",
+            return_value={},
+        ),
+    ):
+        stats = recorder.compile_statistics(
+            hass, MagicMock(), start, start + timedelta(minutes=5), {}
+        ).platform_stats
+    return stats[0]["stat"] if stats else {}
+
+
+@pytest.mark.usefixtures("skip_recovery_wait")
+async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
+    """Render the supplied Lovelace template with HA's real state and Jinja."""
+    entry = make_wsb_entry()
+    api = WemPages(asyncio.Lock())
+    populate_all_wem_reports(api)
+    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    platform = await add_wem_sensors(hass, coordinator, entry)
+    path = Path(__file__).parents[1] / "dashboards" / "wsb-wem-de.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert config["entity_id"] == OVERVIEW
+    card = Template(config["content"], hass)
+
+    def render() -> str:
+        return card.async_render(parse_result=False)
+
+    assert "26 ohne Messung" in render()
+    await coordinator.async_refresh()
+    live = await display_rows(hass, "current")
+    assert len(live) == 26
+    assert api.requests_sent == 7
+    text = render()
+    assert "26 von 26 aktuell" in text
+    assert "Konstantbetrieb" in text and "1 m³/h" in text
+    assert "—" not in text and "Veraltet" not in text
+    for group in (
+        "Heizkreis",
+        "Wärmepumpe",
+        "Betriebsstunden und Schaltspiele",
+        "Umwälzpumpe",
+        "Gerät",
+    ):
+        assert text.count(f"| {group} | Wert |") == 1
+    freq = "sensor.wem_compressor_frequency_actual"
+    assert compile_window(hass, [hass.states.get(freq)])["mean"] == 20
+    verified = coordinator.verified_at["compressor_frequency_actual"]
+    healthy = dict(api.pages)
+    api.pages[HEAT_PUMP] = healthy[HEAT_PUMP].replace("20 Hz", "--")
+    await coordinator.async_refresh()
+    missing = await display_rows(hass, "stale")
+    assert len(missing) == 26
+    assert api.requests_sent <= 7
+    assert "25 von 26 aktuell" in render()
+    assert "20 Hz<br>**Veraltet**" in render()
+    assert render().count("**Veraltet**") == 1
+    stale = hass.states.get(freq)
+    assert stale.state == STATE_UNAVAILABLE
+    assert not compile_window(hass, [stale])
+    assert missing["compressor_frequency_actual"]["wem_last_verified"] == verified
+
+    # Only the three heating circuit values refresh in this failure pattern.
+    for path_key in (HEAT_PUMP, PUMP, HEATER):
+        api.pages[path_key] = _HEADER_ONLY
+    await coordinator.async_refresh()
+    partial = await display_rows(hass, "stale")
+    assert len(partial) == 26 and api.requests_sent == 7
+    assert "3 von 26 aktuell" in render()
+    assert render().count("**Veraltet**") == 23
+    assert partial["compressor_frequency_actual"]["wem_last_verified"] == verified
+
+    # All four pages can fail at once. Never replay display values as samples.
+    for path_key in _STANDARD_ORDER:
+        api.pages[path_key] = _HEADER_ONLY
+    await coordinator.async_refresh()
+    await display_rows(hass, "stale")
+    assert api.requests_sent <= 7
+    assert "0 von 26 aktuell" in render()
+    assert render().count("**Veraltet**") == 26
+    assert "—" not in render()
+    eligible = [
+        hass.states.get(key)
+        for key in platform.entities
+        if "state_class" in hass.states.get(key).attributes
+        and not key.endswith("electric_heater_2_operating_hours")
+    ]
+    assert len(eligible) == 17
+    for state in eligible:
+        assert state.state == STATE_UNAVAILABLE
+        assert not compile_window(hass, [state])
+
+    api.pages = healthy
+    api.pages[HEAT_PUMP] = healthy[HEAT_PUMP].replace("20 Hz", "Aus")
+    await coordinator.async_refresh()
+    await display_rows(hass, "current")
+    assert api.requests_sent <= 7
+    assert "0 Hz" in render() and "Veraltet" not in render()
+    recovered = hass.states.get(freq)
+    later = State(
+        freq,
+        recovered.state,
+        recovered.attributes,
+        last_updated=stale.last_updated + timedelta(minutes=4),
+    )
+    assert compile_window(hass, [stale, later])["mean"] == 0
+    await coordinator.async_shutdown()
 
 
 @pytest.mark.usefixtures("skip_recovery_wait")
 async def test_wem_values_survive_partial_and_total_export_outages(
     hass: HomeAssistant,
 ) -> None:
-    """Hold the last verified native state while only fresh readings advance."""
+    """Keep held values in the overview only, including during total outages."""
     entry = make_wsb_entry()
     api = WemPages(asyncio.Lock())
     populate_all_wem_reports(api)
     coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
     platform = await add_wem_sensors(hass, coordinator, entry)
-    entities = {sensor.field.key: sensor for sensor in platform.entities.values()}
+    entities = {
+        sensor.field.key: sensor
+        for sensor in platform.entities.values()
+        if isinstance(sensor, WsbWebifSensor)
+    }
+    assert not await display_rows(hass, "waiting")
     assert {
         hass.states.get(sensor.entity_id).state for sensor in entities.values()
     } == {STATE_UNAVAILABLE}
@@ -972,7 +1128,9 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     await coordinator.async_refresh()
     confirmed_at = coordinator.verified_at.copy()
     fresh_values = dict(coordinator.data)
-    assert len(fresh_values) == 26
+    initial = await display_rows(hass, "current")
+    assert len(initial) == len(fresh_values) == 26
+    assert all(not row["wem_stale"] for row in initial.values())
     unverified = entities.keys() - fresh_values.keys()
     assert len(unverified) == 1
     assert all(
@@ -990,13 +1148,16 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     assert len(dropped) == 6
     assert "electric_heater_1_operating_hours" in dropped
     assert "pump_regulation_heating" in dropped
+    partial = await display_rows(hass, "stale")
+    assert len(partial) == 26
+    assert {k for k, row in partial.items() if row["wem_stale"]} == dropped
     for key in dropped:
         sensor = entities[key]
-        assert sensor.native_value == fresh_values[key]
-        state = hass.states.get(sensor.entity_id)
-        assert state.state != STATE_UNAVAILABLE
-        assert state.attributes["wem_stale"] is True
-        assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
+        assert sensor.native_value is None
+        assert hass.states.get(sensor.entity_id).state == STATE_UNAVAILABLE
+        assert partial[key]["value"] == fresh_values[key]
+        assert partial[key]["wem_last_verified"] == confirmed_at[key]
+        assert not initial[key]["wem_stale"]
     flow = hass.states.get(entities["actual_flow_rate"].entity_id)
     assert flow.attributes["wem_stale"] is False
     assert flow.state == "1.3"
@@ -1008,14 +1169,18 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     with patch.object(api, "_request", new=fail):
         await coordinator.async_refresh()
         assert not coordinator.last_update_success
+        offline = await display_rows(hass, "stale")
+        assert len(offline) == 26
         for key, value in fresh_values.items():
             sensor = entities[key]
-            assert sensor.native_value == (1.3 if key == "actual_flow_rate" else value)
-            state = hass.states.get(sensor.entity_id)
-            assert state.state != STATE_UNAVAILABLE
-            assert state.attributes["wem_stale"] is True
+            assert sensor.native_value is None
+            assert hass.states.get(sensor.entity_id).state == STATE_UNAVAILABLE
+            assert offline[key]["value"] == (
+                1.3 if key == "actual_flow_rate" else value
+            )
+            assert offline[key]["wem_stale"] is True
             if key in dropped:
-                assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
+                assert offline[key]["wem_last_verified"] == confirmed_at[key]
         for key in unverified:
             assert hass.states.get(entities[key].entity_id).state == STATE_UNAVAILABLE
 
@@ -1023,6 +1188,9 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     api.pages[HEATER] = info("Betriebsstunden E1", "38 h")
     await coordinator.async_refresh()
     assert api.requests_sent == 4
+    restored = await display_rows(hass, "current")
+    assert len(restored) == 26
+    assert all("wem_last_verified" not in row for row in restored.values())
     assert entities["electric_heater_1_operating_hours"].native_value == 38
     for key in fresh_values:
         state = hass.states.get(entities[key].entity_id)
@@ -1060,18 +1228,29 @@ async def test_wem_restores_native_values_from_storage(
     assert registry_ids == {
         key: sensor.registry_entry.id for key, sensor in restored.entities.items()
     }
+    rows = await display_rows(hass, "stale" if same_source else "waiting")
+    assert len(rows) == (26 if same_source else 0)
     for key, sensor in restored.entities.items():
-        state = hass.states.get(key)
-        expected = coordinator.data.get(sensor.field.key)
+        if not isinstance(sensor, WsbWebifSensor):
+            continue
+        assert sensor.native_value is None
+        assert hass.states.get(key).state == STATE_UNAVAILABLE
+        field = sensor.field.key
+        expected = coordinator.data.get(field)
         if same_source and expected is not None:
-            assert sensor.native_value == expected
-            assert type(sensor.native_value) is type(expected)
-            assert state.state != STATE_UNAVAILABLE
-            assert state.attributes["wem_stale"] is True
-            assert state.attributes["wem_last_verified"] == confirmed_at[sensor.field.key]
+            assert rows[field]["value"] == expected
+            assert type(rows[field]["value"]) is type(expected)
+            assert rows[field]["wem_stale"] is True
+            assert rows[field]["wem_last_verified"] == confirmed_at[field]
         else:
-            assert sensor.native_value is None
-            assert state.state == STATE_UNAVAILABLE
+            assert field not in rows
+    if same_source:
+        # Save and restore once more with only unavailable states in HA.
+        await restore_state.async_get(hass).async_dump_states()
+        await restored.async_reset()
+        await restore_state.async_get(hass).async_load()
+        await add_wem_sensors(hass, restarted, entry)
+        assert await display_rows(hass, "stale") == rows
     await restarted.async_shutdown()
 
 

@@ -12,7 +12,7 @@ from .modbus.entities import WeishauptSensor
 from .webif.description.all import get_webif_entities
 from .webif.description.description import WebifSensorDescription
 from .webif.entity import WebifSensor
-from .webif.wsb import WSB_FIELDS, WsbWebifSensor
+from .webif.wsb import WSB_FIELDS, WsbWebifOverview, WsbWebifSensor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,8 +39,10 @@ async def async_setup_entry(
             async_add_entities([entity])
 
     if wsb_coordinator := config_entry.runtime_data.wsb_coordinator:
+        overview = WsbWebifOverview(config_entry)
+        async_add_entities([overview])
         async_add_entities(
-            WsbWebifSensor(wsb_coordinator, config_entry, field)
+            WsbWebifSensor(wsb_coordinator, config_entry, field, overview)
             for field in WSB_FIELDS
         )
 

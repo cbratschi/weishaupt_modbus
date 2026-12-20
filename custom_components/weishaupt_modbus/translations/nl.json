@@ -1018,6 +1018,14 @@
             }
         },
         "sensor": {
+            "wem_overview": {
+                "name": "WEM lokaal overzicht",
+                "state": {
+                    "waiting": "Wachten op metingen",
+                    "current": "Actueel",
+                    "stale": "Verouderde waarden"
+                }
+            },
         "heat_pump_unverified_temperature_33107": {
             "name": "Temperatuur (register 33107, niet bevestigd)"
         },

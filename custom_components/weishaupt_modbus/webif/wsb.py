@@ -849,6 +849,80 @@ class _VerifiedReading(ExtraStoredData):
         }
 
 
+class WsbWebifOverview(SensorEntity):
+    """Show confirmed readings separately from the statistical entities."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "wem_overview"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["waiting", "current", "stale"]
+    _unrecorded_attributes = frozenset({"wem_readings"})
+
+    def __init__(self, entry: MyConfigEntry) -> None:
+        """Use one display entity per controller, without a second poller."""
+        identity = entity_identity(entry)
+        self._attr_unique_id = f"{identity}_wem_overview"
+        self.entity_id = "sensor.weishaupt_wem_overview"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(CONST.DOMAIN, f"{identity}_heat_pump")},
+            translation_key="dev_heat_pump",
+            manufacturer="Weishaupt",
+        )
+        self._rows: dict[str, dict[str, str | int | float | bool]] = {}
+        self._pending: asyncio.Handle | None = None
+        self._active = False
+
+    async def async_added_to_hass(self) -> None:
+        """Include rows restored before or after this entity was registered."""
+        self._active = True
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel the pending write on reload."""
+        self._active = False
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
+
+    @callback
+    def update_row(
+        self, field: WsbField, reading: _VerifiedReading, *, stale: bool
+    ) -> None:
+        """Coalesce the synchronous field callbacks into one display update."""
+        row: dict[str, str | int | float | bool] = {
+            "value": reading.value,
+            "unit": field.unit or "",
+            "wem_stale": stale,
+        }
+        if stale:
+            row["wem_last_verified"] = reading.verified_at
+        if self._rows.get(field.key) == row:
+            return
+        self._rows[field.key] = row
+        if self._active and self._pending is None:
+            self._pending = self.hass.loop.call_soon(self._publish)
+
+    @callback
+    def _publish(self) -> None:
+        self._pending = None
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> str:
+        """The overview itself never supplies a numeric sample."""
+        if not self._rows:
+            return "waiting"
+        if any(row["wem_stale"] for row in self._rows.values()):
+            return "stale"
+        return "current"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Do not mutate a previously published HA state."""
+        return {"wem_readings": self._rows.copy()}
+
+
 class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, RestoreEntity):
     """A confirmed WEM field in its existing Weishaupt device group."""
 
@@ -859,10 +933,12 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
         coordinator: WsbWebifCoordinator,
         entry: MyConfigEntry,
         field: WsbField,
+        overview: WsbWebifOverview,
     ) -> None:
         """Set up the sensor and its historical identity."""
         super().__init__(coordinator)
         self.field = field
+        self._overview = overview
         self._verified_reading: _VerifiedReading | None = None
         self._source = sha256(entry.data[CONF.HOST].encode()).hexdigest()
         identity = entity_identity(entry)
@@ -923,14 +999,22 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
 
     @property
     def _current_reading(self) -> int | float | str | None:
-        if self.coordinator.last_update_success:
+        if (
+            self.coordinator.last_update_success
+            and self.field.key in self.coordinator.verified_at
+        ):
             return (self.coordinator.data or {}).get(self.field.key)
         return None
 
     def _remember_current_reading(self) -> None:
-        verified_at = self.coordinator.verified_at.get(self.field.key)
-        if (value := self._current_reading) is not None and verified_at is not None:
+        value = self._current_reading
+        if value is not None:
+            verified_at = self.coordinator.verified_at[self.field.key]
             self._verified_reading = _VerifiedReading(value, verified_at, self._source)
+        if self._verified_reading is not None:
+            self._overview.update_row(
+                self.field, self._verified_reading, stale=value is None
+            )
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -940,25 +1024,18 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
 
     @property
     def available(self) -> bool:
-        """Keep previously confirmed readings available during WEM outages."""
-        return self._verified_reading is not None
+        """Expose only values confirmed by the most recent completed poll."""
+        return self._current_reading is not None
 
     @property
     def native_value(self) -> int | float | str | None:
-        """Return the last confirmed native value."""
-        return self._verified_reading.value if self._verified_reading else None
+        """Never feed a held display value to Recorder or automations."""
+        return self._current_reading
 
     @property
-    def extra_state_attributes(self) -> dict[str, bool | str] | None:
-        """Mark retained values without updating their confirmation time."""
-        if self._verified_reading is None:
-            return None
-        if self._current_reading is not None:
-            return {"wem_stale": False}
-        return {
-            "wem_stale": True,
-            "wem_last_verified": self._verified_reading.verified_at,
-        }
+    def extra_state_attributes(self) -> dict[str, bool]:
+        """Preserve the freshness flag on live entities."""
+        return {"wem_stale": False}
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:

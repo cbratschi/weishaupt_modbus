@@ -1,0 +1,74 @@
+type: markdown
+title: WEM Lokal
+entity_id: sensor.weishaupt_wem_overview
+content: |-
+  {% set rows = state_attr('sensor.weishaupt_wem_overview', 'wem_readings') or {} %}
+  {% set groups = [
+    ('Heizkreis', [
+      ('reported_supply_temperature', 'Vorlauftemperatur'),
+      ('outdoor_temperature_average', 'Aussentemperatur Mittelwert'),
+      ('outdoor_temperature_long_term', 'Aussentemperatur Langzeitwert')
+    ]),
+    ('Wärmepumpe', [
+      ('reported_target_temperature', 'Solltemperatur'),
+      ('actual_flow_rate', 'Volumenstrom (B10)'),
+      ('actual_pump_speed', 'Drehzahl Pumpe (M1)'),
+      ('diverter_valve_position', 'Stellung Umschaltventil'),
+      ('compressor_frequency_actual', 'Verdichterfrequenz Ist'),
+      ('compressor_frequency_target', 'Verdichterfrequenz Soll'),
+      ('compressor_discharge_temperature', 'Druckgastemperatur (CTT)'),
+      ('indoor_refrigerant_temperature', 'Kältemittel innen (B8)'),
+      ('indoor_heat_exchanger_temperature', 'Wärmetauscher innen (B12)'),
+      ('outdoor_heat_exchanger_inlet_temperature', 'Wärmetauscher Eintritt (OCT)'),
+      ('outdoor_heat_exchanger_middle_temperature', 'Wärmetauscher Mitte (OMT)')
+    ]),
+    ('Betriebsstunden und Schaltspiele', [
+      ('electric_heater_1_operating_hours', 'Heizstab E1'),
+      ('compressor_operating_hours', 'Verdichter'),
+      ('compressor_starts', 'Verdichterstarts'),
+      ('defrost_cycles', 'Abtauvorgänge')
+    ]),
+    ('Umwälzpumpe', [
+      ('pump_regulation_heating', 'Regelung Heizen'),
+      ('pump_regulation_hot_water', 'Regelung Warmwasser'),
+      ('pump_regulation_cooling', 'Regelung Kühlen'),
+      ('pump_function', 'Funktion'),
+      ('pump_utility_lock_release', 'Freigabe bei EVU-Sperre')
+    ]),
+    ('Gerät', [
+      ('outdoor_unit_variant', 'Variante Aussengerät'),
+      ('control_board_version', 'Geräteelektronik (WWP-CPU)'),
+      ('system_unit_version', 'Systemgerät (WWP-SG)')
+    ])
+  ] %}
+  {% set names = {
+    'heating_circuit': 'Heizkreis', 'hot_water': 'Warmwasser',
+    'constant_speed': 'Konstantbetrieb', 'flow_rate': 'Volumenstrom',
+    'feed_pump': 'Zubringerpumpe', 'heating_circuit_pump': 'Heizkreispumpe',
+    'on': 'Ein', 'off': 'Aus'
+  } %}
+  {% set counts = namespace(fresh=0, stale=0, missing=0) %}
+  {% for _, fields in groups %}
+    {% for key, label in fields %}
+      {% if key not in rows %}{% set counts.missing = counts.missing + 1 %}
+      {% elif rows[key].wem_stale %}{% set counts.stale = counts.stale + 1 %}
+      {% else %}{% set counts.fresh = counts.fresh + 1 %}{% endif %}
+    {% endfor %}
+  {% endfor %}
+  **{{ counts.fresh }} von 26 aktuell**{% if counts.stale %} · {{ counts.stale }} veraltet{% endif %}{% if counts.missing %} · {{ counts.missing }} ohne Messung{% endif %}
+  {% for group, fields in groups %}
+
+  | {{ group }} | Wert |
+  |:---|---:|
+  {%- for key, label in fields %}
+  {%- set row = rows.get(key) %}
+  {%- set value = names.get(row.value, row.value) if row else '—' %}
+  {%- if value is number and value == value | int %}
+  {%- set value = value | int %}
+  {%- endif %}
+  {%- set unit = ' ' ~ row.unit if row and row.unit else '' %}
+  {%- set stale = row and row.wem_stale %}
+  {%- set time = as_timestamp(row.wem_last_verified) | timestamp_custom('%d.%m.%Y %H:%M', true) if stale else '' %}
+  | {{ label }} | {{ value }}{{ unit }}{% if stale %}<br>**Veraltet** · {{ time }}{% endif %} |
+  {%- endfor %}
+  {% endfor %}

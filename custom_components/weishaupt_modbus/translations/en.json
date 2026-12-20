@@ -1018,6 +1018,14 @@
             }
         },
         "sensor": {
+            "wem_overview": {
+                "name": "WEM local overview",
+                "state": {
+                    "waiting": "Waiting for readings",
+                    "current": "Current",
+                    "stale": "Stale readings"
+                }
+            },
         "heat_pump_unverified_temperature_33107": {
             "name": "Temperature (register 33107, unverified)"
         },
