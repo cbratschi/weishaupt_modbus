@@ -133,8 +133,11 @@ class WeishauptSensor(WeishauptEntity, SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Require a completed snapshot or valid map inputs where applicable."""
-        if self.description.params is DAILY_ENERGY:
+        """Require a valid WSB input, daily snapshot or calculated value."""
+        if self.description.params is DAILY_ENERGY or (
+            self.description.report_name == "io"
+            and use_wsb_profile(self._weishaupt_config_entry.data)
+        ):
             return super().available and self.native_value is not None
         return super().available and (
             self.description.calculated_value_fn is None

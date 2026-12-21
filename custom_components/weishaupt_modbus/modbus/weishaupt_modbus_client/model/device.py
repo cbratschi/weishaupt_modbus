@@ -179,4 +179,8 @@ class Weishaupt(Device):
 
     async def async_update(self) -> UpdateReport:
         """Refresh all device data."""
-        return await self.async_poll(self._readings)
+        report = await self.async_poll(self._readings)
+        if "io" in report.updated and isinstance(self.io_input, WsbIOInput):
+            for field, error in self.io_input.gateway_errors.items():
+                report.failed[f"io.{field}"] = error
+        return report

@@ -1,12 +1,13 @@
 """Weishaupt IO register models."""
 
+from modbus_connection.exceptions import GatewayPathUnavailableError
 from modbus_connection.model import gauge, integer
 
 from .component import WeishauptComponent
 
 
-class WsbIOInput(WeishauptComponent):
-    """Weishaupt IO inputs available on the tested WSB controller."""
+class _CommonIOInput(WeishauptComponent):
+    """Input registers shared by the WSB and generic profiles."""
 
     register_space = "input"
 
@@ -37,7 +38,37 @@ class WsbIOInput(WeishauptComponent):
     """DE2 input status."""
 
 
-class IOInput(WsbIOInput):
+class WsbIOInput(_CommonIOInput):
+    """Read independent one-word WSB signals even if one path is unavailable."""
+
+    gateway_errors: dict[str, GatewayPathUnavailableError]
+
+    async def async_update(self, *, notify: bool = True) -> None:
+        """Keep the normal six reads. Retry missing fields on the next poll."""
+        values = {}
+        errors = {}
+        for name, resolved in self.resolved_fields.items():
+            try:
+                words = await self.modbus_unit.read_input_registers(
+                    resolved.address, resolved.count
+                )
+            except GatewayPathUnavailableError as err:
+                errors[name] = err
+                continue
+            values[name] = resolved.field.decode(words)
+
+        # Publish a complete snapshot to the component's register descriptors.
+        # Removing failed fields also clears their values from a previous poll.
+        self._values.clear()
+        self._values.update(values)
+        self.gateway_errors = errors
+        if errors and not values:
+            raise next(iter(errors.values()))
+        if notify:
+            self.notify()
+
+
+class IOInput(_CommonIOInput):
     """Weishaupt IO inputs including optional inputs H1.4 and H1.5."""
 
     output_h1_4 = integer(35105)
