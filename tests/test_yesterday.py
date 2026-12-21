@@ -3,19 +3,25 @@
 import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from custom_components.weishaupt_modbus.const import CONF
-from custom_components.weishaupt_modbus.modbus.coordinator import WeishauptCoordinator
-from custom_components.weishaupt_modbus.modbus.descriptions.params import ENERGY
-from custom_components.weishaupt_modbus.modbus.descriptions.stats import (
+from custom_components.weishaupt_modbus.wsb_modbus.coordinator import (
+    WeishauptCoordinator,
+)
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.description import (
+    SensorDescription,
+)
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.params import ENERGY
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.stats import (
     DAILY_SNAPSHOTS,
     STATISTICS_ENTITIES,
 )
-from custom_components.weishaupt_modbus.modbus.entities import WeishauptSensor
+from custom_components.weishaupt_modbus.wsb_modbus.entities import WeishauptSensor
 from homeassistant.components.sensor import SensorStateClass, recorder
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
@@ -36,14 +42,14 @@ async def test_daily_snapshots(
     now = midnight + timedelta(seconds=15)
     monkeypatch.setattr(dt_util, "DEFAULT_TIME_ZONE", ZONE)
     monkeypatch.setattr(dt_util, "now", lambda: now)
-    entry = SimpleNamespace(data={CONF.MAC: "example"})
+    entry = MagicMock(data={CONF.MAC: "example"})
     stats = SimpleNamespace()
     success = SimpleNamespace(updated={"statistics"}, failed={})
-    device = SimpleNamespace(
+    device = MagicMock(
         async_update=AsyncMock(return_value=success), statistics_input=stats
     )
 
-    def create():
+    def create() -> tuple[WeishauptCoordinator, list[WeishauptSensor]]:
         coord = WeishauptCoordinator(hass, device, asyncio.Lock())
         return coord, [WeishauptSensor(coord, desc, entry) for desc in DAILY_SNAPSHOTS]
 
@@ -54,7 +60,7 @@ async def test_daily_snapshots(
         assert sensor.state_class == SensorStateClass.TOTAL
         setattr(stats, sensor.description.key, 81)
     for desc in STATISTICS_ENTITIES:
-        if desc.params == ENERGY:
+        if isinstance(desc, SensorDescription) and desc.params == ENERGY:
             running = WeishauptSensor(coordinator, desc, entry)
             assert running.state_class == SensorStateClass.TOTAL_INCREASING
             assert running.last_reset is None
@@ -102,14 +108,18 @@ async def test_daily_snapshots(
 
 async def test_recorder_sums_daily_amounts_once(hass: HomeAssistant) -> None:
     """Exercise HA's statistics compiler with only the database boundary mocked."""
-    entry = SimpleNamespace(data={CONF.MAC: "example"})
+    entry = MagicMock(data={CONF.MAC: "example"})
     key = "electric_energy_yesterday"
     desc = next(field for field in DAILY_SNAPSHOTS if field.key == key)
-    coord = SimpleNamespace(yesterday={}, statistics_day=None)
+    coord = MagicMock(yesterday={}, statistics_day=None)
     sensor = WeishauptSensor(coord, desc, entry)
     entity_id = "sensor.test_yesterday"
     day = datetime(2026, 12, 17, tzinfo=ZONE)
-    previous = {"sum": 100.0, "state": 23.0, "last_reset": day.timestamp()}
+    previous: dict[str, Any] = {
+        "sum": 100.0,
+        "state": 23.0,
+        "last_reset": day.timestamp(),
+    }
 
     for offset, amount, expected in (
         (1, 22, 122),
@@ -121,6 +131,7 @@ async def test_recorder_sums_daily_amounts_once(hass: HomeAssistant) -> None:
         start = day + timedelta(days=offset)
         coord.statistics_day = start
         coord.yesterday[key] = amount
+        assert sensor.last_reset is not None
         state = State(
             entity_id,
             str(sensor.native_value),
@@ -153,4 +164,5 @@ async def test_recorder_sums_daily_amounts_once(hass: HomeAssistant) -> None:
             )
         stat = result.platform_stats[0]["stat"]
         assert stat["sum"] == expected
+        assert stat["last_reset"] is not None
         previous = {**stat, "last_reset": stat["last_reset"].timestamp()}

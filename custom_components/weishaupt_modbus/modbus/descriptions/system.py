@@ -1,13 +1,25 @@
 """Weishaupt system entity descriptions."""
 
+from weishaupt_modbus_client import SysError, SysOperatingDisplay, SysOperatingMode
+
+from homeassistant.const import EntityCategory
+
 from .description import (
     EntityDescription,
     NumberDescription,
     SelectDescription,
     SensorDescription,
 )
-from .myenums import SystemOperationMode
 from .params import ENUM, PV_POWER, TEMPERATURE
+
+SYSTEM_OPERATION_MODE_OPTIONS: dict[int, str] = {
+    SysOperatingMode.AUTOMATIC: "system_operating_mode_automatic",
+    SysOperatingMode.HEATING: "system_operating_mode_heating",
+    SysOperatingMode.COOLING: "system_operating_mode_cooling",
+    SysOperatingMode.SUMMER: "system_operating_mode_summer",
+    SysOperatingMode.STANDBY: "system_operating_mode_standby",
+    SysOperatingMode.SECOND_HEAT_SOURCE: "system_operating_mode_second_heat_source",
+}
 
 SYSTEM_ENTITIES: tuple[EntityDescription, ...] = (
     SensorDescription(
@@ -26,29 +38,37 @@ SYSTEM_ENTITIES: tuple[EntityDescription, ...] = (
         key="error",
         params=ENUM,
         report_name="system",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=SysError,
         value_fn=lambda device: device.system_input.error,
     ),
     SensorDescription(
         key="warning",
         params=ENUM,
         report_name="system",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=SysError,
         value_fn=lambda device: device.system_input.warning,
     ),
     SensorDescription(
         key="error_free",
         params=ENUM,
         report_name="system",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=(0, 1),
         value_fn=lambda device: device.system_input.error_free,
     ),
     SensorDescription(
         key="operating_display",
         params=ENUM,
         report_name="system",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=SysOperatingDisplay,
         value_fn=lambda device: device.system_input.operating_display,
     ),
     SelectDescription(
         key="operating_mode",
-        enum=SystemOperationMode,
+        options=SYSTEM_OPERATION_MODE_OPTIONS,
         report_name="system",
         value_fn=lambda device: device.system_config.operating_mode,
         set_value_fn=lambda device, value: device.system_config.write(
@@ -60,6 +80,7 @@ SYSTEM_ENTITIES: tuple[EntityDescription, ...] = (
         key="pv_setpoint",
         params=PV_POWER,
         report_name="system",
+        entity_category=EntityCategory.CONFIG,
         value_fn=lambda device: device.system_config.pv_setpoint,
         set_value_fn=lambda device, value: device.system_config.write(
             "pv_setpoint",

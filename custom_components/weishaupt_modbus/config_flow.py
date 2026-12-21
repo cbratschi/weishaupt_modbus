@@ -1,6 +1,6 @@
 """Config flow."""
 
-import re
+import logging
 from typing import Any, override
 
 from aiofiles.os import scandir
@@ -10,7 +10,7 @@ from probatio.validators import MacAddress
 
 from homeassistant import config_entries, exceptions
 from homeassistant.components.modbus.connection import ModbusConnection, ModbusTcpParams
-from homeassistant.core import _LOGGER, HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -23,17 +23,19 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .const import CONF, CONST
+from .const import CONF, CONST, MAC_PLACEHOLDER
+from .firmware import normalize_firmware
 from .kennfeld.kennfeld import get_filepath
 from .profiles import (
     AUTO,
     CPU_52_R14,
-    LEGACY_WSB,
     MODEL_CURVES,
     UNKNOWN,
     selected_model,
     use_wsb_profile,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def build_kennfeld_list(hass: HomeAssistant) -> list[str]:
@@ -41,14 +43,19 @@ async def build_kennfeld_list(hass: HomeAssistant) -> list[str]:
     kennfelder: list[str] = []
 
     try:
-        dir_iterator = await scandir(get_filepath(hass))
+        filepath = await hass.async_add_executor_job(get_filepath, hass)
+        dir_iterator = await scandir(filepath)
         kennfelder.extend(
             item.name for item in dir_iterator if item.name.endswith("kennfeld.json")
         )
     except OSError:
         pass
 
-    return sorted(kennfelder)
+    if not kennfelder:
+        kennfelder.append("weishaupt_wbb_kennfeld.json")
+
+    kennfelder.sort()
+    return kennfelder
 
 
 def validate_input(
@@ -62,23 +69,20 @@ def validate_input(
     if not host:
         raise InvalidHost
 
-    validated_data = {
+    validated_data: dict[str, Any] = {
         CONF.HOST: host,
     }
+
+    if (raw_port := data.get(CONF.PORT)) is not None:
+        validated_data[CONF.PORT] = int(raw_port)
 
     if CONF.MODEL in data:
         # Keep the profile flag in sync for older versions of the fork.
         validated_data[CONF.WSB_READ_ONLY] = use_wsb_profile(data)
     if CONF.FIRMWARE in data:
-        firmware = data[CONF.FIRMWARE].strip()
-        match = re.fullmatch(
-            r"(?:WWP-CPU COM\s+)?V?(\d+\.\d+)\s*R(?:ev\.?)?\s*(\d+)",
-            firmware,
-            re.IGNORECASE,
+        validated_data[CONF.FIRMWARE] = (
+            normalize_firmware(data[CONF.FIRMWARE]) or UNKNOWN
         )
-        if match:
-            firmware = f"WWP-CPU COM V{match[1]} R{match[2]}"
-        validated_data[CONF.FIRMWARE] = firmware or UNKNOWN
 
     if validate_mac:
         mac = str(data.get(CONF.MAC, "")).strip()
@@ -97,6 +101,14 @@ class ConfigFlow(
     VERSION = 9
     MINOR_VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
+        """Return the options flow for this entry."""
+        return OptionsFlow()
+
     def __init__(self) -> None:
         """Initialize the flow."""
         self._stored_data: dict[str, Any] = {}
@@ -110,8 +122,8 @@ class ConfigFlow(
         """Build the core configuration schema."""
         model = selected_model(self._stored_data)
         models = [UNKNOWN, *MODEL_CURVES]
-        if model == LEGACY_WSB:
-            models.insert(1, LEGACY_WSB)
+        if model not in models:
+            models.append(model)
 
         observed = None
         runtime = getattr(self._reconfigure_entry, "runtime_data", None)
@@ -128,7 +140,6 @@ class ConfigFlow(
         curve = self._stored_data.get(CONF.KENNFELD_FILE) or AUTO
         curves = [AUTO, *await build_kennfeld_list(self.hass)]
         if curve not in curves:
-            # A missing custom file can be restored without losing its selection.
             curves.append(curve)
 
         return probatio.Schema(
@@ -281,7 +292,7 @@ class ConfigFlow(
                 self._abort_if_unique_id_configured()
 
                 try:
-                    await test_modbus(
+                    await check_modbus_connection(
                         validated_data[CONF.HOST],
                         validated_data.get(CONF.PORT, 502),
                     )
@@ -296,7 +307,7 @@ class ConfigFlow(
 
                 except ConnectionFailed:
                     errors["base"] = "cannot_connect"
-                except Exception:  # noqa: BLE001
+                except Exception:
                     _LOGGER.exception("Unexpected error during configuration")
                     errors["base"] = "unknown"
         schema_page1 = await self._build_core_schema()
@@ -319,7 +330,10 @@ class ConfigFlow(
             if self._reconfigure_entry:
                 return self.async_update_and_abort(
                     entry=self._reconfigure_entry,
+                    title=self._stored_data[CONF.HOST],
                     data_updates=self._stored_data,
+                    unique_id=self._stored_data.get(CONF.MAC)
+                    or self._reconfigure_entry.unique_id,
                 )
 
             # Standard creation path
@@ -344,15 +358,22 @@ class ConfigFlow(
         errors: dict[str, str] = {}
         self._reconfigure_entry = self._get_reconfigure_entry()
 
+        entry_mac = self._reconfigure_entry.data.get(CONF.MAC)
+        needs_mac = not use_wsb_profile(self._reconfigure_entry.data) and (
+            not entry_mac or entry_mac == MAC_PLACEHOLDER
+        )
+
         # Pre-seed internal state dictionary with the current saved entry data.
         if not self._stored_data:
             self._stored_data.update(self._reconfigure_entry.data)
+            if needs_mac:
+                self._stored_data.pop(CONF.MAC, None)
 
         if user_input is not None:
             try:
                 validated_data = validate_input(
                     user_input,
-                    validate_mac=False,
+                    validate_mac=needs_mac,
                 )
 
                 # Build the prospective configuration without modifying the
@@ -363,10 +384,14 @@ class ConfigFlow(
                     **validated_data,
                 }
 
-                await test_modbus(
+                await check_modbus_connection(
                     test_data[CONF.HOST],
                     test_data.get(CONF.PORT, 502),
                 )
+
+                if needs_mac:
+                    await self.async_set_unique_id(validated_data[CONF.MAC])
+                    self._abort_if_unique_id_configured()
 
                 self._stored_data.update(test_data)
 
@@ -374,27 +399,14 @@ class ConfigFlow(
                 if self._stored_data.get(CONF.CB_WEBIF):
                     return await self.async_step_webif()
 
-                # If CB_WEBIF is false, clear any stale WebIF settings
-                # from stored data.
-                for key in [
-                    CONF.CB_WEBIF_MOCKUP_DATA,
-                    CONF.USERNAME,
-                    CONF.PASSWORD,
-                    CONF.WEBIF_TOKEN,
-                    CONF.CB_WEBIF_HK1,
-                    CONF.CB_WEBIF_HK2,
-                    CONF.CB_WEBIF_HK3,
-                    CONF.CB_WEBIF_HK4,
-                    CONF.CB_WEBIF_HK5,
-                    CONF.CB_WEBIF_WP,
-                    CONF.CB_WEBIF_2WEZ,
-                    CONF.CB_WEBIF_SATISTICS,
-                ]:
-                    self._stored_data.pop(key, None)
-
+                # Keep existing WebIF settings when disabled so re-enabling
+                # WebIF later does not require re-entering credentials/options.
                 return self.async_update_and_abort(
                     entry=self._reconfigure_entry,
+                    title=self._stored_data[CONF.HOST],
                     data_updates=self._stored_data,
+                    unique_id=self._stored_data.get(CONF.MAC)
+                    or self._reconfigure_entry.unique_id,
                 )
 
             except InvalidHost:
@@ -403,11 +415,11 @@ class ConfigFlow(
                 errors["base"] = "cannot_connect"
             except probatio.MacAddressInvalid:
                 errors[CONF.MAC] = "invalid_mac"
-            except Exception:  # noqa: BLE001
+            except Exception:
                 _LOGGER.exception("Unexpected error during reconfiguration")
                 errors["base"] = "unknown"
 
-        schema_reconfigure = await self._build_core_schema(include_mac=False)
+        schema_reconfigure = await self._build_core_schema(include_mac=needs_mac)
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -419,7 +431,41 @@ class ConfigFlow(
         )
 
 
-async def test_modbus(host: str, port: int) -> bool:
+class OptionsFlow(config_entries.OptionsFlow):
+    """Runtime settings stored in entry.options."""
+
+    async def async_step_init(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Show and save the poll interval option."""
+        if user_input is not None:
+            interval = int(user_input[CONST.OPTION_SCAN_INTERVAL])
+            return self.async_create_entry(data={CONST.OPTION_SCAN_INTERVAL: interval})
+
+        current = self.config_entry.options.get(
+            CONST.OPTION_SCAN_INTERVAL,
+            int(CONST.SCAN_INTERVAL.total_seconds()),
+        )
+        schema = probatio.Schema(
+            {
+                probatio.Required(
+                    schema=CONST.OPTION_SCAN_INTERVAL,
+                    default=current,
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=CONST.SCAN_INTERVAL_MIN_SECONDS,
+                        max=CONST.SCAN_INTERVAL_MAX_SECONDS,
+                        step=1,
+                        mode=NumberSelectorMode.BOX,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
+
+
+async def check_modbus_connection(host: str, port: int) -> bool:
     """Test the connection to the Weishaupt heat pump."""
     params = ModbusTcpParams(
         host=host,

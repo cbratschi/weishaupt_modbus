@@ -3,11 +3,26 @@
 from dataclasses import dataclass
 import logging
 
+from weishaupt_modbus_client import PumpLayout
+
 from custom_components.weishaupt_modbus.configentry import (
     MyConfigEntry,
     entity_identity,
 )
-from custom_components.weishaupt_modbus.const import CONF, CONST, DeviceConstants
+from custom_components.weishaupt_modbus.const import (
+    CONF,
+    CONST,
+    MAC_PLACEHOLDER,
+    DeviceConstants,
+)
+from custom_components.weishaupt_modbus.modbus.descriptions.description import (
+    EntityDescription,
+    NumberDescription,
+    SelectDescription,
+)
+from custom_components.weishaupt_modbus.modbus.descriptions.heat_pump import (
+    heat_pump_entities,
+)
 from custom_components.weishaupt_modbus.profiles import use_wsb_profile
 
 # from homeassistant.components.device_tracker import config_entry
@@ -59,15 +74,21 @@ def migrate_entities(config_entry: MyConfigEntry, hass: HomeAssistant) -> None:
     postfix = config_entry.data.get(CONF.DEVICE_POSTFIX)
     prefix = config_entry.data.get(CONF.PREFIX)
 
-    mac = entity_identity(config_entry)
     preserve_legacy = use_wsb_profile(config_entry.data)
+    mac = (
+        entity_identity(config_entry)
+        if preserve_legacy
+        else config_entry.data.get(CONF.MAC)
+    )
+    if not mac or mac == "CHANGEME":
+        return
 
     entity_registry = er.async_get(hass)
     unique_id_migrations: dict[str, str] = {}
     for migration in MIGRATION:
         old_uid = old_unique_id(postfix, prefix, migration.name)
         new_uid = new_unique_id(migration.new_key, mac)
-        unique_id_migrations[old_uid] = new_uid
+        unique_id_migrations.setdefault(old_uid, new_uid)
     # _LOGGER.warning("Migration map: %s", unique_id_migrations)
 
     deletions = DELETIONS + remove_heating_circuit_entities(config_entry, hass)
@@ -108,6 +129,7 @@ def migrate_entities(config_entry: MyConfigEntry, hass: HomeAssistant) -> None:
         )
         if new_entity_uid is None:
             continue
+
         target = entity_registry.async_get_entity_id(
             entity.domain, entity.platform, new_entity_uid
         )
@@ -170,8 +192,6 @@ def migrate_entities(config_entry: MyConfigEntry, hass: HomeAssistant) -> None:
                 and config_entry.data.get(CONF.HK5) is False
             )
         ):
-            if preserve_legacy:
-                continue
             _LOGGER.info(
                 "Removing inactive heating circuit device: %s",
                 old_identifiers,
@@ -668,6 +688,253 @@ CALCULATED_UID_MIGRATIONS = (
     ),
 )
 
+WEBIF_HZ_UID_MAPPINGS: tuple[tuple[str, str], ...] = (
+    ("Außentemperatur", "outside_temperature"),
+    ("AT Mittelwert", "outside_temperature_average"),
+    ("AT Langzeitwert", "outside_temperature_long_term"),
+    ("Raumsolltemperatur", "room_target_temperature"),
+    ("Vorlaufsolltemperatur", "flow_target_temperature"),
+    ("Vorlauftemperatur", "flow_temperature"),
+)
+
+WEBIF_HEATING_CIRCUIT_UID_MIGRATIONS: tuple[OldModbusItem, ...] = tuple(
+    OldModbusItem(
+        name=f"{old_name}{suffix}",
+        new_key=f"webif_{report_name}_{new_key}",
+    )
+    for report_name, suffix in (
+        ("heating_circuit", ""),
+        ("heating_circuit2", "2"),
+        ("heating_circuit3", "3"),
+        ("heating_circuit4", "4"),
+        ("heating_circuit5", "5"),
+    )
+    for old_name, new_key in WEBIF_HZ_UID_MAPPINGS
+)
+
+WEBIF_HEAT_PUMP_UID_MIGRATIONS: tuple[OldModbusItem, ...] = (
+    OldModbusItem(name="Betrieb", new_key="webif_heat_pump_operating_mode"),
+    OldModbusItem(name="Störmeldung", new_key="webif_heat_pump_fault_message"),
+    OldModbusItem(
+        name="Warmwassertemperatur",
+        new_key="webif_heat_pump_domestic_hot_water_temperature",
+    ),
+    OldModbusItem(
+        name="Leistungsanforderung",
+        new_key="webif_heat_pump_power_request",
+    ),
+    OldModbusItem(
+        name="Solltemperatur",
+        new_key="webif_heat_pump_target_temperature",
+    ),
+    OldModbusItem(name="Anforderung", new_key="webif_heat_pump_request"),
+    OldModbusItem(
+        name="Schaltdifferenz dynamisch",
+        new_key="webif_heat_pump_dynamic_switching_difference",
+    ),
+    OldModbusItem(
+        name="Vorlauftemperatur",
+        new_key="webif_heat_pump_flow_temperature",
+    ),
+    OldModbusItem(
+        name="Rücklauftemperatur",
+        new_key="webif_heat_pump_return_temperature",
+    ),
+    OldModbusItem(
+        name="Drehzahl Pumpe M1",
+        new_key="webif_heat_pump_pump_m1_speed",
+    ),
+    OldModbusItem(name="Volumenstrom", new_key="webif_heat_pump_volume_flow"),
+    OldModbusItem(
+        name="Stellung Umschaltventil",
+        new_key="webif_heat_pump_diverter_valve_position",
+    ),
+    OldModbusItem(
+        name="Version WWP-SG",
+        new_key="webif_heat_pump_wwp_sg_version",
+    ),
+    OldModbusItem(
+        name="Version WWP-EC WBB",
+        new_key="webif_heat_pump_wwp_ec_wbb_version",
+    ),
+    OldModbusItem(name="Soll Leistung", new_key="webif_heat_pump_target_power"),
+    OldModbusItem(name="Ist Leistung", new_key="webif_heat_pump_actual_power"),
+    OldModbusItem(
+        name="Expansionsventil AG Eintr",
+        new_key="webif_heat_pump_expansion_valve_outdoor_unit_inlet",
+    ),
+    OldModbusItem(
+        name="Luftansaugtemperatur",
+        new_key="webif_heat_pump_air_intake_temperature",
+    ),
+    OldModbusItem(
+        name="Wärmetauscher AG Austrit",
+        new_key="webif_heat_pump_heat_exchanger_outdoor_unit_outlet_temperature",
+    ),
+    OldModbusItem(
+        name="Verdichtersauggastemp.",
+        new_key="webif_heat_pump_compressor_suction_gas_temperature",
+    ),
+    OldModbusItem(
+        name="EVI Sauggastemperatur",
+        new_key="webif_heat_pump_evi_suction_gas_temperature",
+    ),
+    OldModbusItem(
+        name="Kältemittel IG Austritt",
+        new_key="webif_heat_pump_refrigerant_indoor_unit_outlet_temperature",
+    ),
+    OldModbusItem(
+        name="Ölsumpftemperatur",
+        new_key="webif_heat_pump_oil_sump_temperature",
+    ),
+    OldModbusItem(
+        name="Druckgastemperatur",
+        new_key="webif_heat_pump_discharge_gas_temperature",
+    ),
+    OldModbusItem(name="Niederdruck", new_key="webif_heat_pump_low_pressure"),
+    OldModbusItem(
+        name="Verdampfungstemperatur",
+        new_key="webif_heat_pump_evaporation_temperature",
+    ),
+    OldModbusItem(name="Hochdruck", new_key="webif_heat_pump_high_pressure"),
+    OldModbusItem(
+        name="Kondensationstemperatur",
+        new_key="webif_heat_pump_condensation_temperature",
+    ),
+    OldModbusItem(name="Mitteldruck", new_key="webif_heat_pump_medium_pressure"),
+    OldModbusItem(
+        name="Sättigungstemperatur EVI",
+        new_key="webif_heat_pump_evi_saturation_temperature",
+    ),
+    OldModbusItem(
+        name="Überhitzung Heizen",
+        new_key="webif_heat_pump_heating_superheat",
+    ),
+    OldModbusItem(
+        name="Öffnungsgrad EXV Heizen",
+        new_key="webif_heat_pump_heating_exv_opening",
+    ),
+    OldModbusItem(
+        name="Überhitzung Verdichter",
+        new_key="webif_heat_pump_compressor_superheat",
+    ),
+    OldModbusItem(
+        name="Öffnungsgrad EXV Kühlen",
+        new_key="webif_heat_pump_cooling_exv_opening",
+    ),
+    OldModbusItem(
+        name="Überhitzung EVI",
+        new_key="webif_heat_pump_evi_superheat",
+    ),
+    OldModbusItem(
+        name="Öffnungsgrad EVI",
+        new_key="webif_heat_pump_evi_opening",
+    ),
+    OldModbusItem(
+        name="Betriebsstd. Verdichter",
+        new_key="webif_heat_pump_compressor_operating_hours",
+    ),
+    OldModbusItem(
+        name="Schaltspiele Verdichter",
+        new_key="webif_heat_pump_compressor_switching_cycles",
+    ),
+    OldModbusItem(
+        name="Schaltspiele Abtauen",
+        new_key="webif_heat_pump_defrost_switching_cycles",
+    ),
+    OldModbusItem(name="Verdichter", new_key="webif_heat_pump_compressor"),
+    OldModbusItem(
+        name="Außengerät Variante",
+        new_key="webif_heat_pump_outdoor_unit_variant",
+    ),
+)
+
+WEBIF_SECOND_HEAT_SOURCE_UID_MIGRATIONS: tuple[OldModbusItem, ...] = (
+    OldModbusItem(name="Status", new_key="webif_electric_heater_status"),
+    OldModbusItem(
+        name="Status E-Heizung 1",
+        new_key="webif_electric_heater_electric_heater_1_status",
+    ),
+    OldModbusItem(
+        name="Status E-Heizung 2",
+        new_key="webif_electric_heater_electric_heater_2_status",
+    ),
+    OldModbusItem(
+        name="Betriebsstunden E1",
+        new_key="webif_electric_heater_electric_heater_1_operating_hours",
+    ),
+    OldModbusItem(
+        name="Betriebsstunden E2",
+        new_key="webif_electric_heater_electric_heater_2_operating_hours",
+    ),
+    OldModbusItem(
+        name="Schaltspiele E1",
+        new_key="webif_electric_heater_electric_heater_1_switching_cycles",
+    ),
+    OldModbusItem(
+        name="Schaltspiele E2",
+        new_key="webif_electric_heater_electric_heater_2_switching_cycles",
+    ),
+)
+
+WEBIF_STATISTICS_UID_MIGRATIONS: tuple[OldModbusItem, ...] = (
+    OldModbusItem(
+        name="th. Energie Heizen Tag",
+        new_key="webif_statistics_thermal_energy_heating_day",
+    ),
+    OldModbusItem(
+        name="th. Energie WW Tag",
+        new_key="webif_statistics_thermal_energy_dhw_day",
+    ),
+    OldModbusItem(
+        name="th. Energie gesamt Tag",
+        new_key="webif_statistics_thermal_energy_total_day",
+    ),
+    OldModbusItem(
+        name="elektrische Energie Tag",
+        new_key="webif_statistics_electrical_energy_day",
+    ),
+    OldModbusItem(
+        name="th. Energie Heizen Monat",
+        new_key="webif_statistics_thermal_energy_heating_month",
+    ),
+    OldModbusItem(
+        name="th. Energie WW Monat",
+        new_key="webif_statistics_thermal_energy_dhw_month",
+    ),
+    OldModbusItem(
+        name="th. Energie gesamt Monat",
+        new_key="webif_statistics_thermal_energy_total_month",
+    ),
+    OldModbusItem(
+        name="elektrische Energie Monat",
+        new_key="webif_statistics_electrical_energy_month",
+    ),
+    OldModbusItem(
+        name="th. Energie Heizen Jahr",
+        new_key="webif_statistics_thermal_energy_heating_year",
+    ),
+    OldModbusItem(
+        name="th. Energie WW Jahr",
+        new_key="webif_statistics_thermal_energy_dhw_year",
+    ),
+    OldModbusItem(
+        name="th. Energie gesamt Jahr",
+        new_key="webif_statistics_thermal_energy_total_year",
+    ),
+    OldModbusItem(
+        name="elektrische Energie Jahr",
+        new_key="webif_statistics_electrical_energy_year",
+    ),
+)
+
+WEBIF_UID_MIGRATIONS: tuple[OldModbusItem, ...] = (
+    WEBIF_HEATING_CIRCUIT_UID_MIGRATIONS
+    + WEBIF_HEAT_PUMP_UID_MIGRATIONS
+    + WEBIF_SECOND_HEAT_SOURCE_UID_MIGRATIONS
+    + WEBIF_STATISTICS_UID_MIGRATIONS
+)
+
 MIGRATION = (
     OLD_MODBUS_SYS_ITEMS
     + HEAT_PUMP_UID_MIGRATIONS
@@ -677,6 +944,7 @@ MIGRATION = (
     + STATISTICS_UID_MIGRATIONS
     + IO_UID_MIGRATIONS
     + CALCULATED_UID_MIGRATIONS
+    + WEBIF_UID_MIGRATIONS
 )
 
 
@@ -727,6 +995,10 @@ DEVICE_MIGRATIONS = (
     DeviceMigration(DeviceConstants.W2, "second_heat_source"),
     DeviceMigration(DeviceConstants.ST, "statistics"),
     DeviceMigration(DeviceConstants.IO, "io"),
+    DeviceMigration(DeviceConstants.WIH, "webif_heating_circuit"),
+    DeviceMigration(DeviceConstants.WIW, "webif_heat_pump"),
+    DeviceMigration(DeviceConstants.WI2W, "webif_electric_heater"),
+    DeviceMigration(DeviceConstants.WIS, "webif_statistics"),
 )
 
 
@@ -750,3 +1022,130 @@ def remove_heating_circuit_entities(
         deletions.extend(f"{old_name}5" for old_name, _new_key in HZ_UID_MAPPINGS)
 
     return tuple(deletions)
+
+
+def cleanup_heat_pump_layout_entities(
+    config_entry: MyConfigEntry,
+    hass: HomeAssistant,
+    layout: PumpLayout,
+) -> None:
+    """Remove heat pump entities belonging to other register layouts."""
+    mac = config_entry.data.get(CONF.MAC)
+    if not mac:
+        return
+
+    def _entity_key(description: EntityDescription) -> tuple[str, str]:
+        if isinstance(description, NumberDescription):
+            domain = "number"
+        elif isinstance(description, SelectDescription):
+            domain = "select"
+        else:
+            domain = "sensor"
+        return (domain, f"{mac}_{description.report_name}_{description.key}")
+
+    all_layout_entities = {
+        _entity_key(desc)
+        for candidate in PumpLayout
+        for desc in heat_pump_entities(candidate)
+    }
+    active_entities = {_entity_key(desc) for desc in heat_pump_entities(layout)}
+    stale_entities = all_layout_entities - active_entities
+
+    entity_registry = er.async_get(hass)
+    for entity in list(
+        entity_registry.entities.get_entries_for_config_entry_id(config_entry.entry_id)
+    ):
+        if (entity.domain, entity.unique_id) in stale_entities:
+            _LOGGER.info(
+                "Removing entity not part of layout %s: %s (%s)",
+                layout.name,
+                entity.entity_id,
+                entity.unique_id,
+            )
+            entity_registry.async_remove(entity.entity_id)
+
+
+def active_subsystems(config_entry: MyConfigEntry) -> tuple[set[str], set[str]]:
+    """Return active and disabled subsystem suffixes for a config entry."""
+    active: set[str] = {
+        "system",
+        "heat_pump",
+        "heating_circuit",
+        "domestic_hot_water",
+        "second_heat_source",
+        "statistics",
+        "io",
+    }
+    disabled: set[str] = set()
+
+    for conf_key, subsystem in (
+        (CONF.HK2, "heating_circuit2"),
+        (CONF.HK3, "heating_circuit3"),
+        (CONF.HK4, "heating_circuit4"),
+        (CONF.HK5, "heating_circuit5"),
+    ):
+        if config_entry.data.get(conf_key, False) is True:
+            active.add(subsystem)
+        else:
+            disabled.add(subsystem)
+
+    webif_enabled = config_entry.data.get(CONF.CB_WEBIF, False) is True
+    for conf_key, subsystem in (
+        (CONF.CB_WEBIF_HK1, "webif_heating_circuit"),
+        (CONF.CB_WEBIF_HK2, "webif_heating_circuit2"),
+        (CONF.CB_WEBIF_HK3, "webif_heating_circuit3"),
+        (CONF.CB_WEBIF_HK4, "webif_heating_circuit4"),
+        (CONF.CB_WEBIF_HK5, "webif_heating_circuit5"),
+        (CONF.CB_WEBIF_WP, "webif_heat_pump"),
+        (CONF.CB_WEBIF_2WEZ, "webif_electric_heater"),
+        (CONF.CB_WEBIF_SATISTICS, "webif_statistics"),
+    ):
+        if webif_enabled and config_entry.data.get(conf_key, False) is True:
+            active.add(subsystem)
+        else:
+            disabled.add(subsystem)
+
+    return active, disabled
+
+
+def cleanup_disabled_entities(
+    config_entry: MyConfigEntry,
+    hass: HomeAssistant,
+) -> None:
+    """Remove entities and devices for disabled HK2-HK5 and WebIF subsystems."""
+    mac = config_entry.data.get(CONF.MAC)
+    if not mac or mac == MAC_PLACEHOLDER:
+        return
+
+    _, disabled = active_subsystems(config_entry)
+    if not disabled:
+        return
+
+    disabled_prefixes = tuple(f"{mac}_{subsystem}_" for subsystem in disabled)
+    disabled_identifiers = {
+        (CONST.DOMAIN, f"{mac}_{subsystem}") for subsystem in disabled
+    }
+
+    entity_registry = er.async_get(hass)
+    for entity in list(
+        entity_registry.entities.get_entries_for_config_entry_id(config_entry.entry_id)
+    ):
+        if entity.unique_id.startswith(disabled_prefixes):
+            _LOGGER.info(
+                "Removing disabled subsystem entity: %s (%s)",
+                entity.entity_id,
+                entity.unique_id,
+            )
+            entity_registry.async_remove(entity.entity_id)
+
+    dev_registry = dr.async_get(hass)
+    for device in list(
+        dr.async_entries_for_config_entry(dev_registry, config_entry.entry_id)
+    ):
+        if any(ident in disabled_identifiers for ident in device.identifiers):
+            _LOGGER.info(
+                "Removing disabled subsystem device: %s (%s)",
+                device.id,
+                device.identifiers,
+            )
+            dev_registry.async_remove_device(device.id)

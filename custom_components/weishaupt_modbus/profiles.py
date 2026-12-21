@@ -3,13 +3,17 @@
 from collections.abc import Mapping
 from typing import Any
 
+from weishaupt_modbus_client import PumpLayout
+
 from .const import CONF
+from .firmware import FirmwareRule
 
 UNKNOWN = "unknown"
 AUTO = "auto"
 LEGACY_WSB = "legacy_wsb"
 WSB_8 = "WSB 8-A-RME-AI"
 CPU_52_R14 = "WWP-CPU COM V5.2 R14"
+WSB_PUMP_RULE = FirmwareRule(frozenset({WSB_8}), minimum=(5, 2, 14), maximum=(5, 2, 14))
 
 # Match the full model. The outdoor unit designation alone is ambiguous.
 # Keep the original WSB 8 and generic WBB files available as manual choices.
@@ -30,9 +34,10 @@ MODEL_CURVES = {**WSB_MODELS, **WBB_MODELS}
 
 def selected_model(data: Mapping[str, Any]) -> str:
     """Preserve pre-selection profiles without guessing a model from a filename."""
-    if CONF.MODEL in data:
-        return data[CONF.MODEL]
-    return LEGACY_WSB if data.get(CONF.WSB_READ_ONLY) else UNKNOWN
+    model = data.get(CONF.MODEL)
+    if isinstance(model, str):
+        return model
+    return LEGACY_WSB if data.get(CONF.WSB_READ_ONLY) is True else UNKNOWN
 
 
 def use_wsb_profile(data: Mapping[str, Any]) -> bool:
@@ -42,16 +47,25 @@ def use_wsb_profile(data: Mapping[str, Any]) -> bool:
 
 
 def has_wsb_pump_settings(data: Mapping[str, Any]) -> bool:
-    """Limit the 43103–43105 layout to the verified pair and existing WSB entries."""
+    """Use the same verified layout for descriptions and device reads."""
+    return pump_layout(data) is PumpLayout.WSB_43103
+
+
+def pump_layout(data: Mapping[str, Any]) -> PumpLayout:
+    """Keep existing entries on their original layout until explicitly configured."""
     model = selected_model(data)
-    return model == LEGACY_WSB or (
-        model == WSB_8 and data.get(CONF.FIRMWARE) == CPU_52_R14
-    )
+    if model == LEGACY_WSB or WSB_PUMP_RULE.matches(model, data.get(CONF.FIRMWARE)):
+        return PumpLayout.WSB_43103
+    if model in WSB_MODELS:
+        return PumpLayout.WSB_UNVERIFIED
+    return PumpLayout.STANDARD
 
 
 def kennfeld_file(data: Mapping[str, Any]) -> str | None:
     """Keep manual selections, including files saved by older versions."""
     choice = data.get(CONF.KENNFELD_FILE)
-    if choice and choice != AUTO:
+    if isinstance(choice, str) and choice and choice != AUTO:
+        if choice == "weishaupt._wab8_kennfeld.json":
+            return "weishaupt_wab8_kennfeld.json"
         return choice
-    return MODEL_CURVES.get(selected_model(data))
+    return MODEL_CURVES.get(data.get(CONF.MODEL, UNKNOWN))

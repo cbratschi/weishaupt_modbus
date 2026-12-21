@@ -6,24 +6,26 @@ import logging
 from math import isfinite
 from pathlib import Path
 import shutil
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiofiles
 
-from custom_components.weishaupt_modbus.configentry import MyConfigEntry
 from custom_components.weishaupt_modbus.const import CONST
 from custom_components.weishaupt_modbus.profiles import kennfeld_file
 from homeassistant.core import HomeAssistant
+
+if TYPE_CHECKING:
+    from custom_components.weishaupt_modbus.configentry import MyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 # --- DEVELOPER CONFIGURATION OPTIONS ---
 # If True, scans the entire directory on boot and compiles missing data grids.
-COMPILE_ALL_MISSING: bool = True
+COMPILE_ALL_MISSING: bool = False
 
 # If True, checks if the SVG graph for the pre-compiled file is missing,
 # auto-generates it locally using Pygal, and copies it to /www/local/.
-CREATE_MISSING_PLOTS: bool = True
+CREATE_MISSING_PLOTS: bool = False
 
 # --- SAFE RUNTIME ENVIRONMENT CHECKS ---
 NUMPY_AVAILABLE = importlib.util.find_spec("numpy") is not None
@@ -87,7 +89,8 @@ class PowerMap:
         filename = kennfeld_file(self._config_entry.data)
         if not filename:
             return
-        filepath = get_filepath(self.hass) / filename
+        folder = await self.hass.async_add_executor_job(get_filepath, self.hass)
+        filepath = folder / filename
 
         # 1. Optionally compile all missing grids in the folder first (non-blocking)
         if COMPILE_ALL_MISSING:
@@ -123,15 +126,9 @@ class PowerMap:
 
                     # Generate the preview plot if missing and allowed
                     if CREATE_MISSING_PLOTS and PYGAL_AVAILABLE:
-                        svg_path = filepath.with_suffix(".svg")
-                        if not svg_path.exists():
-                            _LOGGER.warning(
-                                "Generating missing SVG plot for pre-compiled: %s",
-                                filepath.name,
-                            )
-                            await self.hass.async_add_executor_job(
-                                self._generate_plot_blocking, data, filepath
-                            )
+                        await self.hass.async_add_executor_job(
+                            self._generate_missing_plot_blocking, data, filepath
+                        )
 
                     # Safely copy the matching preview SVG to Home Assistant's local www directory
                     www_dir = Path(f"{self.hass.config.config_dir}/www/local")
@@ -217,10 +214,11 @@ class PowerMap:
             except ImportError:
                 use_scipy = False
 
-        splines = []
+        splines: list[Any] = []
         for r_idx in range(len(known_t)):
+            spline: Any
             if use_scipy and CubicSpline is not None:
-                f = CubicSpline(known_x, known_y[r_idx], bc_type="natural")
+                spline = CubicSpline(known_x, known_y[r_idx], bc_type="natural")
             else:
                 _LOGGER.warning(
                     "SciPy fallback: Using Chebyshev interpolation for: %s",
@@ -228,8 +226,8 @@ class PowerMap:
                 )
                 from numpy.polynomial import Chebyshev  # noqa: PLC0415
 
-                f = Chebyshev.fit(known_x, known_y[r_idx], deg=8)
-            splines.append(f)
+                spline = Chebyshev.fit(known_x, known_y[r_idx], deg=8)
+            splines.append(spline)
 
         compiled_grid = {}
         for out_val_raw in raw_range:
@@ -254,8 +252,8 @@ class PowerMap:
         lines.append("}")
 
         try:
-            with filepath.open("w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
+            with filepath.open("w", encoding="utf-8") as file:
+                file.write("\n".join(lines))
             _LOGGER.info(
                 "Injected and saved compact compiled grid back to: %s", filepath.name
             )
@@ -267,6 +265,18 @@ class PowerMap:
             self._generate_plot_blocking(data, filepath)
 
         return compiled_grid
+
+    def _generate_missing_plot_blocking(
+        self, data: dict[str, Any], filepath: Path
+    ) -> None:
+        """Generate the SVG plot if it does not exist yet."""
+        svg_path = filepath.with_suffix(".svg")
+        if not svg_path.exists():
+            _LOGGER.warning(
+                "Generating missing SVG plot for pre-compiled: %s",
+                filepath.name,
+            )
+            self._generate_plot_blocking(data, filepath)
 
     def _generate_plot_blocking(self, data: dict[str, Any], filepath: Path) -> None:
         """Generate an SVG plot using Pygal."""
@@ -311,10 +321,11 @@ class PowerMap:
 
             for r_idx, flow_val in enumerate(known_t):
                 # Retrieve the values for this flow temperature curve
-                curve_points = []
-                for r in raw_range:
-                    if str(r) in compiled_grid:
-                        curve_points.append((r / 10.0, compiled_grid[str(r)][r_idx]))
+                curve_points = [
+                    (r / 10.0, compiled_grid[str(r)][r_idx])
+                    for r in raw_range
+                    if str(r) in compiled_grid
+                ]
 
                 if curve_points:
                     chart.add(f"{flow_val}°C Vorlauf", curve_points)
@@ -374,12 +385,13 @@ class PowerMap:
 
             # 1. Add compiled curves
             for r_idx, flow_val in enumerate(self._known_t):
-                curve_points = []
-                for r in range(self._out_range_raw[0], self._out_range_raw[1] + 10, 10):
-                    if str(r) in self._compiled_grid:
-                        curve_points.append(
-                            (r / 10.0, self._compiled_grid[str(r)][r_idx])
-                        )
+                curve_points = [
+                    (r / 10.0, self._compiled_grid[str(r)][r_idx])
+                    for r in range(
+                        self._out_range_raw[0], self._out_range_raw[1] + 10, 10
+                    )
+                    if str(r) in self._compiled_grid
+                ]
 
                 if curve_points:
                     chart.add(f"{flow_val}°C Vorlauf", curve_points)

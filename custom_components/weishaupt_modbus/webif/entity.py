@@ -1,13 +1,14 @@
-"""Entrities for Weishaupt WebIF sensors."""
+"""Entities for Weishaupt WebIF sensors."""
 
 from typing import override
 
+from custom_components.weishaupt_modbus.configentry import MyConfigEntry
+from custom_components.weishaupt_modbus.const import CONF, CONST
+from custom_components.weishaupt_modbus.profiles import UNKNOWN
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ..configentry import MyConfigEntry, entity_identity
-from ..const import CONST
 from .coordinator import WeishauptWebifCoordinator
 from .description.description import WebifSensorDescription
 
@@ -27,7 +28,17 @@ class WebifSensor(CoordinatorEntity[WeishauptWebifCoordinator], SensorEntity):
         super().__init__(coordinator)
 
         self.description = description
-        self._mac = entity_identity(config_entry)
+        self._mac = config_entry.data[CONF.MAC]
+        model = config_entry.data.get(CONF.MODEL)
+        self._model = (
+            model if isinstance(model, str) and model and model != UNKNOWN else None
+        )
+        firmware = config_entry.data.get(CONF.FIRMWARE)
+        self._firmware = (
+            firmware
+            if isinstance(firmware, str) and firmware and firmware != UNKNOWN
+            else None
+        )
 
         self._attr_has_entity_name = True
         self._attr_unique_id = (
@@ -35,6 +46,10 @@ class WebifSensor(CoordinatorEntity[WeishauptWebifCoordinator], SensorEntity):
         )
         self._attr_translation_key = (
             f"webif_{description.report_name}_{description.key}"
+        )
+        self._attr_entity_category = description.entity_category
+        self._attr_entity_registry_enabled_default = (
+            description.entity_registry_enabled_default
         )
 
         self._attr_device_class = description.params.device_class
@@ -46,11 +61,22 @@ class WebifSensor(CoordinatorEntity[WeishauptWebifCoordinator], SensorEntity):
             description.params.suggested_display_precision
         )
 
-    @override
     @property
+    @override
+    def available(self) -> bool:
+        """Keep unrelated categories available when another category fails."""
+        return (
+            self.description.report_name,
+            self.description.key,
+        ) in self.coordinator.data
+
+    @property
+    @override
     def native_value(self) -> float | str | None:
-        """Return the sensor value."""
-        value = self.description.value(self.coordinator.api)
+        """Return the validated sensor value from the latest poll."""
+        value = self.coordinator.data.get(
+            (self.description.report_name, self.description.key)
+        )
 
         if value is None:
             return None
@@ -71,5 +97,7 @@ class WebifSensor(CoordinatorEntity[WeishauptWebifCoordinator], SensorEntity):
                 (CONST.DOMAIN, f"{self._mac}_webif_{report_name}"),
             },
             translation_key=f"dev_webif_{report_name}",
+            sw_version=self._firmware,
+            model=self._model,
             manufacturer="Weishaupt",
         )

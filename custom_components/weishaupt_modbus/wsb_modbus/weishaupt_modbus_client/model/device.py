@@ -8,7 +8,11 @@ from modbus_connection.model import ComponentGroup
 
 from .domestic_hot_water import DomesticHotWaterConfig, DomesticHotWaterInput
 from .heat_pump import HeatPumpConfig, HeatPumpInput, WsbPumpSettings
-from .heating_circuit import HeatingCircuitConfigs, HeatingCircuitInputs
+from .heating_circuit import (
+    HeatingCircuitConfigs,
+    HeatingCircuitInput,
+    HeatingCircuitInputs,
+)
 from .io import IOConfig, IOInput, WsbIOInput
 from .second_heat_source import SecondHeatSourceConfig, SecondHeatSourceInput
 from .stats import StatisticsInput
@@ -51,14 +55,14 @@ class Weishaupt(Device):
         self._readings = readings
         self.system_config = SystemConfig(unit)
         self.system_input = SystemStatus(unit)
-        self.system = ComponentGroup(
+        self.system: ComponentGroup | SystemStatus = ComponentGroup(
             unit,
             [self.system_config, self.system_input],
         )
 
         self.heat_pump_config = HeatPumpConfig(unit)
         self.heat_pump_input = HeatPumpInput(unit)
-        self.heat_pump = ComponentGroup(
+        self.heat_pump: ComponentGroup | HeatPumpInput = ComponentGroup(
             unit,
             [self.heat_pump_config, self.heat_pump_input],
         )
@@ -69,7 +73,7 @@ class Weishaupt(Device):
         self.heating_circuit_config = self.heating_circuit_configs.heating_circuits[0]
         self.heating_circuit_input = self.heating_circuit_inputs.heating_circuits[0]
 
-        self.heating_circuit = ComponentGroup(
+        self.heating_circuit: ComponentGroup | HeatingCircuitInput = ComponentGroup(
             unit,
             [
                 self.heating_circuit_config,
@@ -79,7 +83,7 @@ class Weishaupt(Device):
         self.heating_circuit_config2 = self.heating_circuit_configs.heating_circuits[1]
         self.heating_circuit_input2 = self.heating_circuit_inputs.heating_circuits[1]
 
-        self.heating_circuit2 = ComponentGroup(
+        self.heating_circuit2: ComponentGroup | HeatingCircuitInput = ComponentGroup(
             unit,
             [
                 self.heating_circuit_config2,
@@ -90,7 +94,7 @@ class Weishaupt(Device):
         self.heating_circuit_config3 = self.heating_circuit_configs.heating_circuits[2]
         self.heating_circuit_input3 = self.heating_circuit_inputs.heating_circuits[2]
 
-        self.heating_circuit3 = ComponentGroup(
+        self.heating_circuit3: ComponentGroup | HeatingCircuitInput = ComponentGroup(
             unit,
             [
                 self.heating_circuit_config3,
@@ -101,7 +105,7 @@ class Weishaupt(Device):
         self.heating_circuit_config4 = self.heating_circuit_configs.heating_circuits[3]
         self.heating_circuit_input4 = self.heating_circuit_inputs.heating_circuits[3]
 
-        self.heating_circuit4 = ComponentGroup(
+        self.heating_circuit4: ComponentGroup | HeatingCircuitInput = ComponentGroup(
             unit,
             [
                 self.heating_circuit_config4,
@@ -112,7 +116,7 @@ class Weishaupt(Device):
         self.heating_circuit_config5 = self.heating_circuit_configs.heating_circuits[4]
         self.heating_circuit_input5 = self.heating_circuit_inputs.heating_circuits[4]
 
-        self.heating_circuit5 = ComponentGroup(
+        self.heating_circuit5: ComponentGroup | HeatingCircuitInput = ComponentGroup(
             unit,
             [
                 self.heating_circuit_config5,
@@ -123,23 +127,27 @@ class Weishaupt(Device):
         self.domestic_hot_water_config = DomesticHotWaterConfig(unit)
         self.domestic_hot_water_input = DomesticHotWaterInput(unit)
 
-        self.domestic_hot_water = ComponentGroup(
-            unit,
-            [
-                self.domestic_hot_water_config,
-                self.domestic_hot_water_input,
-            ],
+        self.domestic_hot_water: ComponentGroup | DomesticHotWaterInput = (
+            ComponentGroup(
+                unit,
+                [
+                    self.domestic_hot_water_config,
+                    self.domestic_hot_water_input,
+                ],
+            )
         )
 
         self.second_heat_source_config = SecondHeatSourceConfig(unit)
         self.second_heat_source_input = SecondHeatSourceInput(unit)
 
-        self.second_heat_source = ComponentGroup(
-            unit,
-            [
-                self.second_heat_source_config,
-                self.second_heat_source_input,
-            ],
+        self.second_heat_source: ComponentGroup | SecondHeatSourceInput = (
+            ComponentGroup(
+                unit,
+                [
+                    self.second_heat_source_config,
+                    self.second_heat_source_input,
+                ],
+            )
         )
 
         self.statistics_input = StatisticsInput(unit)
@@ -152,7 +160,7 @@ class Weishaupt(Device):
         self.io_config = IOConfig(unit)
         self.io_input = WsbIOInput(unit) if wsb_read_only else IOInput(unit)
 
-        self.io = ComponentGroup(
+        self.io: ComponentGroup | IOInput | WsbIOInput = ComponentGroup(
             unit,
             [
                 self.io_config,

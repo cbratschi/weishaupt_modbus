@@ -1,8 +1,9 @@
 """All WebIf entieties come together here."""
 
+from custom_components.weishaupt_modbus.const import CONF
 from homeassistant import config_entries
 
-from ...const import CONF
+from .description import WebifSensorDescription
 from .heating_circuits import (
     WEBIF_HEATING_CIRCUIT,
     WEBIF_HEATING_CIRCUIT2,
@@ -15,9 +16,11 @@ from .statistics import WEBIF_STATISTICS
 from .waermepumpe import WEBIF_HEAT_PUMP
 
 
-def get_webif_entities(entry: config_entries.ConfigEntry) -> list:
+def get_webif_entities(
+    entry: config_entries.ConfigEntry,
+) -> list[WebifSensorDescription]:
     """Get the WebIF entities selected in the config entry."""
-    entities = []
+    entities: list[WebifSensorDescription] = []
 
     if entry.data.get(CONF.CB_WEBIF_HK1):
         entities.extend(WEBIF_HEATING_CIRCUIT)

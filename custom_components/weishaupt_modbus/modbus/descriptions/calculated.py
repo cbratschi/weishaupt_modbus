@@ -1,7 +1,8 @@
 """Weishaupt heating circuit entity descriptions."""
 
-from ...kennfeld.kennfeld import PowerMap
-from ..coordinator import WeishauptCoordinator
+from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap
+from custom_components.weishaupt_modbus.modbus.coordinator import WeishauptCoordinator
+
 from .description import EntityDescription, SensorDescription
 from .params import COP, POWER, TEMPERATURE
 
@@ -11,11 +12,6 @@ def calculate_thermal_power(
     powermap: PowerMap,
 ) -> float | None:
     """Calculate thermal power."""
-    if (
-        not coordinator.last_update_success
-        or not {"heat_pump", "system"} <= coordinator.data.updated
-    ):
-        return None
     device = coordinator.device
 
     power_request = device.heat_pump_input.power_request
@@ -25,8 +21,10 @@ def calculate_thermal_power(
     if power_request is None or intake_temperature is None or flow_temperature is None:
         return None
 
-    # Modbus decoded both temperatures to °C. PowerMap uses tenths of °C.
-    power = powermap.map(intake_temperature * 10, flow_temperature * 10)
+    power = powermap.map(
+        intake_temperature * 10,
+        flow_temperature * 10,
+    )
 
     if power is None:
         return None

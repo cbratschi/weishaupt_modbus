@@ -1,7 +1,5 @@
 """Expose verified WSB configuration registers."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
@@ -21,7 +19,7 @@ from .description import (
 from .params import EMPTY, POWER, SENSOR_PERCENTAGE, TEMPERATURE
 
 if TYPE_CHECKING:
-    from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
+    from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.device import (
         Weishaupt,
     )
 
@@ -192,23 +190,28 @@ def wsb_settings(
                 device_class=SensorDeviceClass.ENUM,
                 options=tuple(modes.values()),
             )
-            reader = partial(_mode, item.value_fn, modes)
+            reader: Callable[[Weishaupt], float | str | None] = partial(
+                _mode, item.value_fn, modes
+            )
         elif isinstance(item, NumberDescription):
             if item.key in _TEMPERATURES.get(item.report_name, ()):
                 params = TEMPERATURE
                 if item.key not in _LEGACY_CONSTANTS:
                     params = replace(params, state_class=None)
-                reader = partial(_temperature, item.value_fn)
+                numeric: Callable[[Weishaupt], float | None] = partial(
+                    _temperature, item.value_fn
+                )
             elif item.report_name == "heating_circuit" and item.key == "heating_curve":
                 params = replace(EMPTY, suggested_display_precision=2)
-                reader = _heating_curve
+                numeric = _heating_curve
             elif item.report_name == "system" and item.key == "pv_setpoint":
                 params = replace(POWER, state_class=None)
-                reader = item.value_fn
+                numeric = item.value_fn
             else:
                 continue
+            reader = numeric
             if writable:
-                settings.append(_number_control(item, report, reader))
+                settings.append(_number_control(item, report, numeric))
         else:
             continue
         settings.append(

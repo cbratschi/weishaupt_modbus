@@ -4,7 +4,7 @@ import asyncio
 
 from modbus_connection.exceptions import ModbusExceptionError
 
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.device import (
     Weishaupt,
 )
 

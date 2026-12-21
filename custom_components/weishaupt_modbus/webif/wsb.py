@@ -200,12 +200,19 @@ _HEAT_PUMP_INFO = (
         "Wärmetauscher AG Eintrit",
     ),
     _temperature(
-        "heat_pump", "outdoor_heat_exchanger_middle_temperature", "Wärmetauscher AG Mitte"
+        "heat_pump",
+        "outdoor_heat_exchanger_middle_temperature",
+        "Wärmetauscher AG Mitte",
     ),
     _temperature(
-        "heat_pump", "compressor_discharge_temperature", "Druckgas", "Druckgastemperatur"
+        "heat_pump",
+        "compressor_discharge_temperature",
+        "Druckgas",
+        "Druckgastemperatur",
     ),
-    _temperature("heat_pump", "indoor_heat_exchanger_temperature", "Wärmetauscher Innen"),
+    _temperature(
+        "heat_pump", "indoor_heat_exchanger_temperature", "Wärmetauscher Innen"
+    ),
     _temperature("heat_pump", "indoor_refrigerant_temperature", "Kältemittel Innen"),
     WsbField(
         "heat_pump",
@@ -254,9 +261,9 @@ def _menu(page: BeautifulSoup, label: str, *, parent: str | None = None) -> str:
     return links[-1]
 
 
-def _pump_values(page: BeautifulSoup) -> dict[str, int | str]:
+def _pump_values(page: BeautifulSoup) -> dict[str, int | float | str]:
     labels = [" ".join(anchor.stripped_strings) for anchor in page.find_all("a")]
-    values: dict[str, int | str] = {}
+    values: dict[str, int | float | str] = {}
     for field in _PUMP_SETTINGS:
         choices = dict(field.choices)
         prefix = field.label + " "
@@ -285,7 +292,10 @@ def _info_values(
             for label in (field.label, *field.aliases)
             for value in rows.get(label, ())
         ]
-        if len(matches) == 1 and (value := _parse_info_value(field, matches[0])) is not None:
+        if (
+            len(matches) == 1
+            and (value := _parse_info_value(field, matches[0])) is not None
+        ):
             values[field.key] = value
     return values
 
@@ -307,12 +317,12 @@ def _parse_info_value(field: WsbField, raw: str) -> int | float | str | None:
 
     if field.unit == UnitOfFrequency.HERTZ and raw == "Aus":
         return 0
-    pattern = {
+    patterns: dict[str, re.Pattern[str]] = {
         UnitOfTemperature.CELSIUS: _TEMPERATURE_VALUE,
         UnitOfFrequency.HERTZ: _FREQUENCY_VALUE,
         UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR: _FLOW_VALUE,
-    }[field.unit]
-    if match := pattern.fullmatch(raw):
+    }
+    if (pattern := patterns.get(field.unit)) and (match := pattern.fullmatch(raw)):
         value = float(match[1].replace(",", ".").replace("−", "-"))
         if math.isfinite(value) and (
             field.unit != UnitOfTemperature.CELSIUS or -50 <= value <= 200
@@ -482,7 +492,9 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             OSError,
             TypeError,
         ) as err:
-            _LOGGER.debug("WSB WEM discovery cache unavailable (%s)", type(err).__name__)
+            _LOGGER.debug(
+                "WSB WEM discovery cache unavailable (%s)", type(err).__name__
+            )
             return
         if (
             not isinstance(data, dict)
@@ -527,7 +539,10 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             "endpoint": self._route_endpoint,
             "firmware": self.controller_firmware,
             "reports": {
-                f"{parent}/{child}": {"path": route.path, "fields": sorted(route.fields)}
+                f"{parent}/{child}": {
+                    "path": route.path,
+                    "fields": sorted(route.fields),
+                }
                 for (parent, child), route in self._routes.items()
             },
         }
@@ -627,9 +642,16 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
             root = None if warm else await get_page(_ROOT)
             if root is not None:
                 await self._restore_routes(firmware)
-                expected.update({key: route.fields for key, route in self._routes.items()})
+                expected.update(
+                    {key: route.fields for key, route in self._routes.items()}
+                )
             await self._read_reports(
-                get_page, root, values, incomplete_replies, started, verified_at=verified_at
+                get_page,
+                root,
+                values,
+                incomplete_replies,
+                started,
+                verified_at=verified_at,
             )
         except _REPORT_FAILURES as err:
             # Further requests after a transport failure can wait through the
@@ -804,10 +826,10 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
         # Give each incomplete cached report a turn before retrying it again.
         pending = deque(retry)
         while pending:
-            key, cached, parse = pending.popleft()
+            key, cached, retry_parser = pending.popleft()
             try:
                 current = await read_leaf(
-                    key, cached.path, parse, known_fields=cached.fields
+                    key, cached.path, retry_parser, known_fields=cached.fields
                 )
             except _HttpBudgetExhausted:
                 break
@@ -823,7 +845,7 @@ class WsbWebifCoordinator(DataUpdateCoordinator[dict[str, int | float | str]]):
                 )
 
             if not cached.fields <= values.keys():
-                pending.append((key, cached, parse))
+                pending.append((key, cached, retry_parser))
             else:
                 _LOGGER.debug(
                     "WSB WEM report %s/%s recovered (%.1fs into poll)",
@@ -932,7 +954,9 @@ class WsbWebifOverview(SensorEntity):
         return {"wem_readings": self._rows.copy()}
 
 
-class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, RestoreEntity):
+class WsbWebifSensor(
+    CoordinatorEntity[WsbWebifCoordinator], SensorEntity, RestoreEntity
+):
     """A confirmed WEM field in its existing Weishaupt device group."""
 
     _attr_has_entity_name = True
@@ -983,9 +1007,12 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
                 saved.get("source") == self._source
                 and isinstance(verified_at, str)
                 and self._valid_confirmation_time(verified_at)
+                and isinstance(value, (int, float, str))
                 and self._valid_restored_value(value)
             ):
-                self._verified_reading = _VerifiedReading(value, verified_at, self._source)
+                self._verified_reading = _VerifiedReading(
+                    value, verified_at, self._source
+                )
         self._remember_current_reading()
         await super().async_added_to_hass()
 
@@ -999,7 +1026,7 @@ class WsbWebifSensor(CoordinatorEntity[WsbWebifCoordinator], SensorEntity, Resto
 
     def _valid_restored_value(self, value: object) -> bool:
         if self.field.choices:
-            return value in self._attr_options
+            return value in (self._attr_options or ())
         if self.field.text_pattern is not None:
             return isinstance(value, str) and bool(
                 re.fullmatch(self.field.text_pattern, value)

@@ -1,10 +1,19 @@
+"""Tests for the Weishaupt power map (Kennfeld)."""
+
+from collections.abc import Callable
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from custom_components.weishaupt_modbus.const import CONF, CONST
-from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap, get_filepath
 import pytest
+
+from custom_components.weishaupt_modbus.const import CONF, CONST
+from custom_components.weishaupt_modbus.kennfeld.kennfeld import (
+    PowerMap,
+    _validate_map,
+    get_filepath,
+)
 
 
 def create_power_map() -> PowerMap:
@@ -16,14 +25,14 @@ def create_power_map() -> PowerMap:
 
 
 def test_map_without_compiled_grid() -> None:
-    """Missing maps cannot establish zero heat output."""
+    """Return None when no compiled grid is available."""
     power_map = create_power_map()
 
     assert power_map.map(100, 450) is None
 
 
 def test_map_missing_outside_temperature() -> None:
-    """Treat a missing grid row as unavailable."""
+    """Return None when the outside temperature is not in the grid."""
     power_map = create_power_map()
     power_map._compiled_grid = {
         "100": [1000.0, 800.0],
@@ -381,6 +390,7 @@ async def test_initialize_without_numpy(tmp_path: Path) -> None:
     """Log an error when NumPy is unavailable."""
     hass = MagicMock()
     hass.config.config_dir = str(tmp_path)
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
 
     config_entry = MagicMock()
     config_entry.data = {
@@ -426,6 +436,7 @@ async def test_initialize_file_error(tmp_path: Path) -> None:
     """Handle an error while opening the characteristic map."""
     hass = MagicMock()
     hass.config.config_dir = str(tmp_path)
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
 
     config_entry = MagicMock()
     config_entry.data = {
@@ -648,6 +659,7 @@ async def test_initialize_without_numpy_and_compile_all_missing(
     """Log an error when compilation is enabled but NumPy is unavailable."""
     hass = MagicMock()
     hass.config.config_dir = str(tmp_path)
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
 
     config_entry = MagicMock()
     config_entry.data = {
@@ -784,7 +796,7 @@ def test_compile_and_save_kennfeld_scipy_import_error(
 
     real_import = __import__
 
-    def import_without_scipy(name, *args, **kwargs):
+    def import_without_scipy(name: str, *args: Any, **kwargs: Any) -> Any:
         if name == "scipy.interpolate":
             raise ImportError("SciPy unavailable")
         return real_import(name, *args, **kwargs)
@@ -819,7 +831,13 @@ async def test_initialize_compiles_all_missing(
     """Scan for missing characteristic maps during initialization."""
     hass = MagicMock()
     hass.config.config_dir = str(tmp_path)
-    hass.async_add_executor_job = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(
+        side_effect=lambda func, *args: (
+            None
+            if getattr(func, "__name__", "") == "_compile_all_missing_blocking"
+            else func(*args)
+        )
+    )
 
     config_entry = MagicMock()
     config_entry.data = {
@@ -912,8 +930,10 @@ async def test_initialize_compiles_active_curve(tmp_path: Path) -> None:
 
     compiled_grid = {"0": [100.0, 200.0]}
 
-    async def run_executor(func, *args):
-        return compiled_grid
+    async def run_executor(func: Callable[..., Any], *args: Any) -> Any:
+        if func == power_map._compile_and_save_kennfeld_blocking:
+            return compiled_grid
+        return func(*args)
 
     hass.async_add_executor_job = AsyncMock(side_effect=run_executor)
 
@@ -961,7 +981,7 @@ async def test_initialize_generates_missing_plot(tmp_path: Path) -> None:
     """Generate a missing plot for an existing compiled map."""
     hass = MagicMock()
     hass.config.config_dir = str(tmp_path)
-    hass.async_add_executor_job = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
 
     config_entry = MagicMock()
     config_entry.data = {
@@ -998,14 +1018,16 @@ async def test_initialize_generates_missing_plot(tmp_path: Path) -> None:
             "custom_components.weishaupt_modbus.kennfeld.kennfeld.PYGAL_AVAILABLE",
             True,
         ),
+        patch.object(power_map, "_generate_plot_blocking") as generate_plot,
     ):
         await power_map.initialize()
 
     hass.async_add_executor_job.assert_any_await(
-        power_map._generate_plot_blocking,
+        power_map._generate_missing_plot_blocking,
         data,
         filepath,
     )
+    generate_plot.assert_called_once_with(data, filepath)
 
 
 def test_compile_and_save_kennfeld_generates_plot(tmp_path: Path) -> None:
@@ -1041,3 +1063,17 @@ def test_compile_and_save_kennfeld_generates_plot(tmp_path: Path) -> None:
 
     assert result
     generate_plot.assert_called_once_with(data, filepath)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"known_t": [35, 35]},
+        {"known_t": [35, 55], "known_x": [float("nan")]},
+        {"known_t": [35, 55], "compiled_grid": {"0": [100.0]}},
+    ],
+)
+def test_validate_map_rejects_invalid_data(payload: dict) -> None:
+    """Reject malformed temperatures, outside axis, and grid rows."""
+    with pytest.raises(ValueError):
+        _validate_map(payload)

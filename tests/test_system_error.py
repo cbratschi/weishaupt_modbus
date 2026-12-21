@@ -1,6 +1,8 @@
+"""Check the WSB error code table."""
+
 import pytest
 
-from custom_components.weishaupt_modbus.modbus.descriptions.enums.system_error import (
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.enums.system_error import (
     WhSystemError,
 )
 
@@ -34,7 +36,7 @@ def test_no_error_value() -> None:
 def test_system_error_is_int_enum() -> None:
     """Test that system errors behave like integer values."""
     assert isinstance(WhSystemError.NO_ERROR, int)
-    assert WhSystemError.INVERTER_COMMUNICATION == 13
+    assert int(WhSystemError.INVERTER_COMMUNICATION.value) == 13
 
 
 def test_unknown_system_error_raises() -> None:

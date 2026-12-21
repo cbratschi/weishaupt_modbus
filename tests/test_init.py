@@ -1,6 +1,5 @@
 """Tests for integration initialization."""
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,16 +8,17 @@ import pytest
 from custom_components.weishaupt_modbus import (
     PLATFORMS,
     async_migrate_entry,
+    async_remove_config_entry_device,
     async_setup_entry,
     async_unload_entry,
     update_listener,
 )
-from custom_components.weishaupt_modbus.const import CONF
-from custom_components.weishaupt_modbus.profiles import CPU_52_R14, WSB_8
+from custom_components.weishaupt_modbus.const import CONF, CONST
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
 
 @pytest.mark.asyncio
-async def test_update_listener():
+async def test_update_listener() -> None:
     """Test that the config entry is reloaded."""
     hass = MagicMock()
     hass.config_entries.async_reload = AsyncMock()
@@ -32,12 +32,12 @@ async def test_update_listener():
 
 
 @pytest.mark.asyncio
-async def test_async_unload_entry_without_webif():
+async def test_async_unload_entry_without_webif() -> None:
     """Test unloading without WebIF."""
     hass = MagicMock()
     entry = MagicMock()
-    entry.runtime_data.webif_api = None
     entry.runtime_data.wsb_coordinator = None
+    entry.runtime_data.webif_api = None
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
 
     result = await async_unload_entry(hass, entry)
@@ -50,15 +50,15 @@ async def test_async_unload_entry_without_webif():
 
 
 @pytest.mark.asyncio
-async def test_async_unload_entry_with_webif():
+async def test_async_unload_entry_with_webif() -> None:
     """Test unloading with WebIF."""
     hass = MagicMock()
     entry = MagicMock()
+    entry.runtime_data.wsb_coordinator = None
 
     webif_api = MagicMock()
     webif_api.close = AsyncMock()
     entry.runtime_data.webif_api = webif_api
-    entry.runtime_data.wsb_coordinator = None
 
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
 
@@ -73,16 +73,16 @@ async def test_async_unload_entry_with_webif():
 
 
 @pytest.mark.asyncio
-async def test_async_migrate_entry_from_version_1():
+async def test_async_migrate_entry_from_version_1() -> None:
     """Test migration of an old version 1 entry."""
     legacy_const = SimpleNamespace(
+        DEF_KENNFELDFILE="weishaupt_wbb_kennfeld.json",
         DEF_PREFIX="weishaupt_wbb",
     )
 
     hass = MagicMock()
     config_entry = MagicMock()
     config_entry.version = 1
-    config_entry.entry_id = "test_entry"
     config_entry.data = {
         CONF.HOST: "192.168.1.100",
     }
@@ -101,7 +101,7 @@ async def test_async_migrate_entry_from_version_1():
     # Version 1 -> 2
     assert data[CONF.PREFIX] == "weishaupt_wbb"
     assert data[CONF.DEVICE_POSTFIX] == ""
-    assert CONF.KENNFELD_FILE not in data
+    assert data[CONF.KENNFELD_FILE] == "weishaupt_wbb_kennfeld.json"
 
     # Version 2 -> 3
     assert data[CONF.HK2] is False
@@ -131,8 +131,7 @@ async def test_async_migrate_entry_from_version_1():
     assert data[CONF.CB_WEBIF_SATISTICS] is False
 
     # Version 8 -> 9
-    assert CONF.MAC not in data
-    assert data[CONF.IDENTITY_SEED] == "entry_test_entry"
+    assert data[CONF.MAC] == "CHANGEME"
 
     # Final migration version
     assert final_call.kwargs["version"] == 9
@@ -140,14 +139,13 @@ async def test_async_migrate_entry_from_version_1():
 
 
 @pytest.mark.asyncio
-async def test_async_migrate_entry_to_version_9():
+async def test_async_migrate_entry_to_version_9() -> None:
     """Test migration of an entry at version 8."""
     hass = MagicMock()
     config_entry = MagicMock()
     config_entry.version = 8
     config_entry.data = {
         CONF.HOST: "192.168.1.100",
-        CONF.MAC: "02:00:00:00:00:01",
     }
 
     result = await async_migrate_entry(hass, config_entry)
@@ -157,27 +155,14 @@ async def test_async_migrate_entry_to_version_9():
     update_calls = hass.config_entries.async_update_entry.call_args_list
 
     assert len(update_calls) == 1
+
     assert update_calls[0].kwargs["version"] == 9
     assert update_calls[0].kwargs["minor_version"] == 1
-    assert update_calls[0].kwargs["data"][CONF.MAC] == "02:00:00:00:00:01"
-    assert update_calls[0].kwargs["data"][CONF.IDENTITY_SEED] == "02:00:00:00:00:01"
+    assert update_calls[0].kwargs["data"][CONF.MAC] == "CHANGEME"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("selection", "wsb_profile", "pump_settings"),
-    [
-        ({CONF.WSB_READ_ONLY: False}, False, False),
-        ({CONF.WSB_READ_ONLY: True}, True, True),
-        ({CONF.MODEL: "WBB 12", CONF.WSB_READ_ONLY: True}, False, False),
-        ({CONF.MODEL: WSB_8}, True, False),
-        ({CONF.MODEL: WSB_8, CONF.FIRMWARE: CPU_52_R14}, True, True),
-        ({CONF.MODEL: "WSB 12-A-RMD-AI", CONF.FIRMWARE: CPU_52_R14}, True, False),
-    ],
-)
-async def test_async_setup_entry_without_webif(
-    selection: dict, wsb_profile: bool, pump_settings: bool
-) -> None:
+async def test_async_setup_entry_without_webif() -> None:
     """Test setting up the integration without WebIF."""
     hass = MagicMock()
     hass.config.config_dir = "/config"
@@ -190,7 +175,6 @@ async def test_async_setup_entry_without_webif(
         CONF.MAC: "AA:BB:CC:DD:EE:FF",
         CONF.UID_MIGRATION: True,
         CONF.CB_WEBIF: False,
-        **selection,
         CONF.HK2: True,
         CONF.HK3: True,
         CONF.HK4: True,
@@ -208,8 +192,9 @@ async def test_async_setup_entry_without_webif(
     powermap.initialize = AsyncMock()
 
     with (
-        patch("custom_components.weishaupt_modbus.WebifConnection") as webif,
-        patch("custom_components.weishaupt_modbus.dr.async_entries_for_config_entry", return_value=[]),
+        patch(
+            "custom_components.weishaupt_modbus.ir.async_delete_issue",
+        ),
         patch(
             "custom_components.weishaupt_modbus.async_get_unit",
             return_value=MagicMock(),
@@ -236,11 +221,6 @@ async def test_async_setup_entry_without_webif(
         result = await async_setup_entry(hass, entry)
 
     assert result is True
-    webif.assert_not_called()
-    assert entry.runtime_data.webif_api is None
-    assert entry.runtime_data.webif_coordinator is None
-    assert entry.runtime_data.wsb_coordinator is None
-    hass.config_entries.async_update_entry.assert_not_called()
 
     mock_get_unit.assert_called_once()
     mock_weishaupt.assert_called_once()
@@ -257,8 +237,7 @@ async def test_async_setup_entry_without_webif(
         PLATFORMS,
     )
 
-    assert mock_weishaupt.call_args.kwargs["wsb_read_only"] is wsb_profile
-    reports = [
+    assert mock_weishaupt.call_args.args[1] == [
         "system",
         "heat_pump",
         "heating_circuit",
@@ -271,17 +250,6 @@ async def test_async_setup_entry_without_webif(
         "heating_circuit4",
         "heating_circuit5",
     ]
-    if wsb_profile:
-        reports.extend(
-            [
-                "wsb_system_settings",
-                "wsb_heating_circuit_settings",
-                "wsb_hot_water_settings",
-            ]
-        )
-    if pump_settings:
-        reports.append("wsb_pump_settings")
-    assert mock_weishaupt.call_args.args[1] == reports
 
 
 @pytest.mark.asyncio
@@ -311,6 +279,9 @@ async def test_async_setup_entry_runs_uid_migration() -> None:
     powermap.initialize = AsyncMock()
 
     with (
+        patch(
+            "custom_components.weishaupt_modbus.ir.async_delete_issue",
+        ),
         patch(
             "custom_components.weishaupt_modbus.migrate_entities",
         ) as mock_migrate,
@@ -344,8 +315,7 @@ async def test_async_setup_entry_runs_uid_migration() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wsb_profile", [False, True])
-async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
+async def test_async_setup_entry_with_webif() -> None:
     """Test setting up the integration with WebIF enabled."""
     hass = MagicMock()
     hass.config.config_dir = "/config"
@@ -358,7 +328,6 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
         CONF.MAC: "AA:BB:CC:DD:EE:FF",
         CONF.UID_MIGRATION: True,
         CONF.CB_WEBIF: True,
-        CONF.WSB_READ_ONLY: wsb_profile,
         CONF.USERNAME: "admin",
         CONF.PASSWORD: "secret",
     }
@@ -371,16 +340,6 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
 
     webif_coordinator = MagicMock()
     webif_coordinator.async_refresh = AsyncMock()
-    wsb_coordinator = MagicMock()
-    wsb_coordinator.async_refresh = AsyncMock()
-    tasks = []
-
-    def start_background(_hass, coroutine, _name):
-        task = asyncio.create_task(coroutine)
-        tasks.append(task)
-        return task
-
-    entry.async_create_background_task = start_background
 
     modbus_coordinator = MagicMock()
     modbus_coordinator.async_config_entry_first_refresh = AsyncMock()
@@ -390,22 +349,16 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
 
     with (
         patch(
-            "custom_components.weishaupt_modbus."
-            + ("WsbWebifConnection" if wsb_profile else "WebifConnection"),
+            "custom_components.weishaupt_modbus.ir.async_delete_issue",
+        ),
+        patch(
+            "custom_components.weishaupt_modbus.WebifConnection",
             return_value=webif_api,
         ) as mock_webif,
         patch(
             "custom_components.weishaupt_modbus.WeishauptWebifCoordinator",
             return_value=webif_coordinator,
         ) as mock_webif_coordinator,
-        patch(
-            "custom_components.weishaupt_modbus.WsbWebifCoordinator",
-            return_value=wsb_coordinator,
-        ) as mock_wsb_coordinator,
-        patch(
-            "custom_components.weishaupt_modbus.dr.async_entries_for_config_entry",
-            return_value=[],
-        ),
         patch(
             "custom_components.weishaupt_modbus.async_get_unit",
             return_value=MagicMock(),
@@ -429,63 +382,92 @@ async def test_async_setup_entry_with_webif(wsb_profile: bool) -> None:
 
     assert result is True
 
-    webif_options = {"request_delay": 1.0} if wsb_profile else {}
-    webif_options.update(normalized=True, wait_on_cooldown=False)
     mock_webif.assert_called_once_with(
         ip="192.168.1.100",
         user="admin",
         password="secret",
-        **webif_options,
+        normalized=True,
     )
 
+    mock_webif_coordinator.assert_called_once()
+
+    webif_coordinator.async_refresh.assert_awaited_once()
     modbus_coordinator.async_config_entry_first_refresh.assert_awaited_once()
+
     assert entry.runtime_data.webif_api is webif_api
-    if wsb_profile:
-        mock_webif_coordinator.assert_not_called()
-        mock_wsb_coordinator.assert_called_once()
-        wsb_coordinator.async_refresh.assert_not_awaited()
-        assert len(tasks) == 1
-        await tasks[0]
-        wsb_coordinator.async_refresh.assert_awaited_once()
-        assert entry.runtime_data.wsb_coordinator is wsb_coordinator
-        assert entry.runtime_data.webif_coordinator is None
-    else:
-        mock_wsb_coordinator.assert_not_called()
-        mock_webif_coordinator.assert_called_once()
-        webif_coordinator.async_refresh.assert_awaited_once()
-        assert entry.runtime_data.wsb_coordinator is None
-        assert entry.runtime_data.webif_coordinator is webif_coordinator
+    assert entry.runtime_data.webif_coordinator is webif_coordinator
 
 
 @pytest.mark.asyncio
-async def test_async_setup_entry_logs_invalid_sensor_unit(caplog) -> None:
-    """Test that invalid global sensor units are logged."""
+async def test_async_setup_entry_with_placeholder_mac() -> None:
+    """Create a fixable repair issue and fail setup when MAC is a placeholder."""
     hass = MagicMock()
-    hass.config.config_dir = "/config"
-
-    invalid_state = MagicMock()
-    invalid_state.entity_id = "sensor.invalid"
-    invalid_state.attributes = {
-        "unit_of_measurement": 123,
-    }
-    hass.states.async_all.return_value = [invalid_state]
 
     entry = MagicMock()
+    entry.entry_id = "entry-1"
+    entry.title = "Weishaupt Heat Pump"
+    entry.data = {
+        CONF.MAC: "CHANGEME",
+    }
+
+    with (
+        patch(
+            "custom_components.weishaupt_modbus.ir.async_create_issue",
+        ) as mock_create_issue,
+        pytest.raises(ConfigEntryError) as exc_info,
+    ):
+        await async_setup_entry(hass, entry)
+
+    assert exc_info.value.translation_key == "missing_mac"
+    mock_create_issue.assert_called_once()
+    assert mock_create_issue.call_args.args[:3] == (
+        hass,
+        CONST.DOMAIN,
+        "missing_mac_entry-1",
+    )
+    assert mock_create_issue.call_args.kwargs["is_fixable"] is True
+
+
+@pytest.mark.asyncio
+async def test_async_setup_entry_closes_webif_on_modbus_failure() -> None:
+    """Test that WebIF connection is closed if Modbus setup fails."""
+    hass = MagicMock()
+    hass.config.config_dir = "/config"
+    hass.states.async_all.return_value = []
+
+    entry = MagicMock()
+    entry.entry_id = "entry-1"
     entry.data = {
         CONF.HOST: "192.168.1.100",
         CONF.PORT: 502,
         CONF.MAC: "AA:BB:CC:DD:EE:FF",
         CONF.UID_MIGRATION: True,
-        CONF.CB_WEBIF: False,
+        CONF.CB_WEBIF: True,
+        CONF.USERNAME: "admin",
+        CONF.PASSWORD: "secret",
     }
 
-    coordinator = MagicMock()
-    coordinator.async_config_entry_first_refresh = AsyncMock()
+    webif_api = MagicMock()
+    webif_api.close = AsyncMock()
 
-    powermap = MagicMock()
-    powermap.initialize = AsyncMock()
+    webif_coordinator = MagicMock()
+    webif_coordinator.async_refresh = AsyncMock()
+
+    modbus_coordinator = MagicMock()
+    modbus_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("modbus offline")
+    )
 
     with (
+        patch("custom_components.weishaupt_modbus.ir.async_delete_issue"),
+        patch(
+            "custom_components.weishaupt_modbus.WebifConnection",
+            return_value=webif_api,
+        ),
+        patch(
+            "custom_components.weishaupt_modbus.WeishauptWebifCoordinator",
+            return_value=webif_coordinator,
+        ),
         patch(
             "custom_components.weishaupt_modbus.async_get_unit",
             return_value=MagicMock(),
@@ -496,16 +478,54 @@ async def test_async_setup_entry_logs_invalid_sensor_unit(caplog) -> None:
         ),
         patch(
             "custom_components.weishaupt_modbus.WeishauptCoordinator",
-            return_value=coordinator,
+            return_value=modbus_coordinator,
         ),
-        patch(
-            "custom_components.weishaupt_modbus.PowerMap",
-            return_value=powermap,
-        ),
+        pytest.raises(ConfigEntryNotReady),
     ):
-        hass.config_entries.async_forward_entry_setups = AsyncMock()
+        await async_setup_entry(hass, entry)
 
-        result = await async_setup_entry(hass, entry)
+    webif_api.close.assert_awaited_once()
 
-    assert result is True
-    assert "INVALID GLOBAL SENSOR UNIT" in caplog.text
+
+@pytest.mark.asyncio
+async def test_async_remove_config_entry_device() -> None:
+    """Allow deleting stale devices while blocking deletion of active ones."""
+    hass = MagicMock()
+    entry = MagicMock()
+    entry.data = {
+        CONF.MAC: "aa:bb:cc:dd:ee:ff",
+        CONF.HK2: False,
+        CONF.HK3: True,
+        CONF.CB_WEBIF: True,
+        CONF.CB_WEBIF_WP: False,
+    }
+
+    active_device = MagicMock(
+        identifiers={(CONST.DOMAIN, "aa:bb:cc:dd:ee:ff_heating_circuit3")}
+    )
+    disabled_hk_device = MagicMock(
+        identifiers={(CONST.DOMAIN, "aa:bb:cc:dd:ee:ff_heating_circuit2")}
+    )
+    disabled_webif_device = MagicMock(
+        identifiers={(CONST.DOMAIN, "aa:bb:cc:dd:ee:ff_webif_heat_pump")}
+    )
+
+    assert await async_remove_config_entry_device(hass, entry, active_device) is False
+    assert (
+        await async_remove_config_entry_device(hass, entry, disabled_hk_device) is True
+    )
+    assert (
+        await async_remove_config_entry_device(hass, entry, disabled_webif_device)
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_remove_config_entry_device_without_mac() -> None:
+    """Allow device removal when the entry has no valid MAC address."""
+    hass = MagicMock()
+    entry = MagicMock()
+    entry.data = {CONF.MAC: "CHANGEME"}
+    device = MagicMock(identifiers={(CONST.DOMAIN, "anything")})
+
+    assert await async_remove_config_entry_device(hass, entry, device) is True

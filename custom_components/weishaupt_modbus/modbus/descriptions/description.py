@@ -1,24 +1,16 @@
 """Entity descriptions for the Weishaupt integration."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import TYPE_CHECKING
 
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
-    Weishaupt,
-)
+from weishaupt_modbus_client import Weishaupt
+
+from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap
+from custom_components.weishaupt_modbus.modbus.coordinator import WeishauptCoordinator
+from homeassistant.const import EntityCategory
 
 from .params import NumberParams, SensorParams
-
-if TYPE_CHECKING:
-    from custom_components.weishaupt_modbus.kennfeld.kennfeld import PowerMap
-    from custom_components.weishaupt_modbus.modbus.coordinator import (
-        WeishauptCoordinator,
-    )
-
-
-type CalculatedValue = Callable[[WeishauptCoordinator, PowerMap], float | None]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -28,10 +20,18 @@ class SensorDescription:
     key: str
     report_name: str
     params: SensorParams
-    value_fn: Callable[[Weishaupt], float | str | None]
-    calculated_value_fn: CalculatedValue | None = None
     update_report: str | None = None
-    translation_key: str | None = None
+    entity_category: EntityCategory | None = None
+    entity_registry_enabled_default: bool = True
+    options: tuple[int, ...] | type[IntEnum] | None = None
+    value_fn: Callable[[Weishaupt], float | str | None]
+    calculated_value_fn: (
+        Callable[
+            [WeishauptCoordinator, PowerMap],
+            float | None,
+        ]
+        | None
+    ) = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,9 +41,12 @@ class NumberDescription:
     key: str
     report_name: str
     params: NumberParams
+    entity_category: EntityCategory | None = None
+    entity_registry_enabled_default: bool = True
     value_fn: Callable[[Weishaupt], float | None]
     set_value_fn: Callable[[Weishaupt, float], Awaitable[None]]
-    update_report: str | None = None
+    min_value_fn: Callable[[Weishaupt], float | None] | None = None
+    max_value_fn: Callable[[Weishaupt], float | None] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,10 +55,11 @@ class SelectDescription:
 
     key: str
     report_name: str
-    enum: type[IntEnum]
+    options: Mapping[int, str]
+    entity_category: EntityCategory | None = None
+    entity_registry_enabled_default: bool = True
     value_fn: Callable[[Weishaupt], int | None]
     set_value_fn: Callable[[Weishaupt, int], Awaitable[None]]
-    update_report: str | None = None
 
 
 EntityDescription = SensorDescription | NumberDescription | SelectDescription

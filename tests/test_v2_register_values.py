@@ -2,16 +2,16 @@
 
 import pytest
 
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.domestic_hot_water import (
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.domestic_hot_water import (
     DomesticHotWaterInput,
 )
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.heat_pump import (
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.heat_pump import (
     HeatPumpInput,
 )
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.heating_circuit import (
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.heating_circuit import (
     HeatingCircuitInput,
 )
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.system import (
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.system import (
     SystemStatus,
 )
 

@@ -6,12 +6,12 @@ from datetime import timedelta
 import logging
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from httpx import AsyncClient, MockTransport, Request, Response
 import pytest
 from weishaupt_webif_api.exceptions import ConnectionTimeoutError
-import yaml
 
 from custom_components.weishaupt_modbus import sensor as sensor_platform
 from custom_components.weishaupt_modbus.const import CONF, CONST
@@ -24,6 +24,9 @@ from custom_components.weishaupt_modbus.webif.wsb import (
     WsbWebifSensor,
     wsb_route_store,
 )
+from custom_components.weishaupt_modbus.wsb_modbus.coordinator import (
+    WeishauptCoordinator as WsbCoordinator,
+)
 from homeassistant.components.recorder.db_schema import StateAttributes
 from homeassistant.components.sensor import recorder
 from homeassistant.config_entries import ConfigEntry
@@ -32,6 +35,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import restore_state
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.helpers.template import Template
+from homeassistant.util.yaml import load_yaml
 
 ROOT = "/settings_export.html"
 PUMP_MENU = f"{ROOT}?stack=01"
@@ -68,6 +72,7 @@ class WemPages:
     def __init__(self, lock: asyncio.Lock) -> None:
         """Initialize a healthy controller."""
         self.lock = lock
+        self._request = self._serve
         self.requests: list[str] = []
         self.requests_sent = 0
         self.export_requests = 0
@@ -102,7 +107,7 @@ class WemPages:
         """Reset the synthetic export budget."""
         self.requests_sent = self.export_requests = 0
 
-    async def _request(self, method: str, path: str) -> SimpleNamespace:
+    async def _serve(self, method: str, path: str) -> SimpleNamespace:
         """Serve only serialized read requests."""
         assert self.lock.locked()
         assert method == "GET"
@@ -160,7 +165,9 @@ async def setup_wem(tmp_path: Path) -> tuple[WemPages, WsbWebifCoordinator]:
     """Populate routes from a successful cold poll."""
     lock = asyncio.Lock()
     api = WemPages(lock)
-    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, lock)
+    coordinator = WsbWebifCoordinator(
+        HomeAssistant(str(tmp_path)), cast(WsbWebifConnection, api), lock
+    )
     await coordinator.async_refresh()
     assert len(api.requests) == 7
     assert coordinator.data["compressor_frequency_actual"] == 20
@@ -172,6 +179,7 @@ async def setup_wem(tmp_path: Path) -> tuple[WemPages, WsbWebifCoordinator]:
 @pytest.fixture
 def skip_recovery_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise request and data contracts without waiting for the clock."""
+
     async def advance(_coordinator: WsbWebifCoordinator, _delay: int) -> None:
         await asyncio.sleep(0)
 
@@ -198,12 +206,16 @@ async def test_cached_routes_bypass_incomplete_navigation(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_cold_incomplete_info_does_not_follow_main_menu_links(tmp_path: Path) -> None:
+async def test_cold_incomplete_info_does_not_follow_main_menu_links(
+    tmp_path: Path,
+) -> None:
     """The same label in the main menu is not a substitute for an Info link."""
     lock = asyncio.Lock()
     api = WemPages(lock)
     api.pages[INFO_MENU] = api.main_menu
-    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, lock)
+    coordinator = WsbWebifCoordinator(
+        HomeAssistant(str(tmp_path)), cast(WsbWebifConnection, api), lock
+    )
 
     await coordinator.async_refresh()
 
@@ -213,7 +225,9 @@ async def test_cold_incomplete_info_does_not_follow_main_menu_links(tmp_path: Pa
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("skip_recovery_wait")
-async def test_one_partial_leaf_uses_one_saved_slot_for_fresh_data(tmp_path: Path) -> None:
+async def test_one_partial_leaf_uses_one_saved_slot_for_fresh_data(
+    tmp_path: Path,
+) -> None:
     """Recover missing fields without polling the whole menu again."""
     api, coordinator = await setup_wem(tmp_path)
     api.next_response[HEAT_PUMP] = info("Volumenstrom", "1.2 m³/h")
@@ -242,7 +256,7 @@ async def test_persistently_empty_pages_respect_budget_and_rediscover(
 
     assert len(api.requests) == 7
     assert max(Counter(api.requests).values()) == 2
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
     assert "No supported WSB fields in WEM export after 7 export calls" in caplog.text
     assert "Info/2. WEZ (1 missing)" in caplog.text
 
@@ -250,7 +264,7 @@ async def test_persistently_empty_pages_respect_budget_and_rediscover(
     await coordinator.async_refresh()
     assert len(api.requests) == 7
     assert ROOT not in api.requests
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
 
     api.requests.clear()
     api.pages = healthy
@@ -262,7 +276,7 @@ async def test_persistently_empty_pages_respect_budget_and_rediscover(
 
     assert len(api.requests) == 7
     assert updated_path in api.requests
-    assert coordinator.last_update_success
+    assert bool(coordinator.last_update_success)
     assert coordinator.data["compressor_frequency_actual"] == 20
 
 
@@ -276,7 +290,7 @@ async def test_rejected_login_does_not_probe_cached_routes(tmp_path: Path) -> No
     await coordinator.async_refresh()
 
     assert api.requests == [PUMP]
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
     api.requests.clear()
     api.pages[PUMP] = good_page
     await coordinator.async_refresh()
@@ -321,7 +335,7 @@ async def test_persistent_report_failure_does_not_replay_old_values(
     await coordinator.async_refresh()
 
     assert len(api.requests) == 7
-    assert coordinator.last_update_success
+    assert bool(coordinator.last_update_success)
     assert coordinator.data["electric_heater_1_operating_hours"] == 38
     assert "compressor_frequency_actual" not in coordinator.data
     assert "Wärmepumpe (2 missing)" in caplog.text
@@ -445,13 +459,10 @@ async def test_one_empty_poll_keeps_routes_and_retry_capacity(tmp_path: Path) ->
     }
 
 
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("empty_responses", [2, 3])
 @pytest.mark.usefixtures("skip_recovery_wait")
-async def test_e1_recovers_in_spare_slots(
-    tmp_path: Path, empty_responses: int
-) -> None:
+async def test_e1_recovers_in_spare_slots(tmp_path: Path, empty_responses: int) -> None:
     """Recover a delayed E1 report before the next five-minute poll."""
     api, coordinator = await setup_wem(tmp_path)
     populate_all_wem_reports(api)
@@ -535,7 +546,13 @@ async def test_session_replay_counts_towards_wire_limit(
             assert len(coordinator.data) == 3
         else:
             assert wire == [
-                PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT, PUMP, HEATER, HEAT_PUMP
+                PUMP,
+                HEATER,
+                HEAT_PUMP,
+                HEATING_CIRCUIT,
+                PUMP,
+                HEATER,
+                HEAT_PUMP,
             ]
             assert all(method == "GET" for method, _ in all_requests)
             assert len(coordinator.data) == 3
@@ -725,7 +742,10 @@ async def test_fixed_gap_keeps_modbus_and_wire_budget(
                     exports = wire
                 assert [path for _, path, _ in exports] == _STANDARD_ORDER
                 assert [timestamp - started for _, _, timestamp in exports] == [
-                    0, 3, 6, 9
+                    0,
+                    3,
+                    6,
+                    9,
                 ]
                 assert len(coordinator.data) == 26
                 assert (
@@ -796,17 +816,17 @@ async def test_timed_header_only_burst(
         assert len(wire) == api.export_requests == request_count
         assert modbus_during_wait == waits
         if available:
-            assert coordinator.last_update_success
+            assert bool(coordinator.last_update_success)
             assert len(coordinator.data) == available
             assert coordinator.data["actual_flow_rate"] == 1.3
         else:
-            assert not coordinator.last_update_success
+            assert not bool(coordinator.last_update_success)
 
         wire.clear()
         elapsed = blank_seconds
         await coordinator.async_refresh()
         assert wire == [PUMP, HEATER, HEAT_PUMP, HEATING_CIRCUIT]
-        assert coordinator.last_update_success and len(coordinator.data) == 26
+        assert bool(coordinator.last_update_success) and len(coordinator.data) == 26
 
 
 @pytest.mark.parametrize(
@@ -893,7 +913,7 @@ async def test_incomplete_reports_recover_within_one_poll(
         ):
             await coordinator.async_refresh()
 
-        assert coordinator.last_update_success and len(coordinator.data) == 26
+        assert bool(coordinator.last_update_success) and len(coordinator.data) == 26
         assert coordinator.data["actual_flow_rate"] == 1.3
         assert coordinator.data["reported_supply_temperature"] == 34
         affected_paths = [report for report, _ in affected_reports]
@@ -957,11 +977,15 @@ async def add_wem_sensors(
     hass.config_entries._entries[entry.entry_id] = entry
     platform.config_entry = entry
     entry.runtime_data = SimpleNamespace(
-        weishaupt_coordinator=None, wsb_coordinator=coordinator, webif_coordinator=None
+        weishaupt_coordinator=MagicMock(spec=WsbCoordinator),
+        wsb_coordinator=coordinator,
+        webif_coordinator=None,
     )
-    sensors = []
-    with patch.object(sensor_platform, "get_entities", return_value=[]):
-        await sensor_platform.async_setup_entry(hass, entry, sensors.extend)
+    sensors: list[Any] = []
+    with patch.object(sensor_platform, "get_wsb_entities", return_value=[]):
+        await sensor_platform.async_setup_entry(
+            hass, entry, MagicMock(side_effect=sensors.extend)
+        )
     assert sum(isinstance(s, WsbWebifOverview) for s in sensors) == 1
     for sensor in sensors:
         if isinstance(sensor, WsbWebifSensor):
@@ -974,17 +998,26 @@ async def add_wem_sensors(
 OVERVIEW = "sensor.weishaupt_wem_overview"
 
 
+def state_for(hass: HomeAssistant, key: str) -> State:
+    """Each test entity must already have a state in HA."""
+    current = hass.states.get(key)
+    assert current is not None
+    return current
+
+
 async def display_rows(hass: HomeAssistant, expected: str) -> dict:
     """Let the batched overview write finish and check the HA representation."""
     await asyncio.sleep(0)
-    state = hass.states.get(OVERVIEW)
+    state = state_for(hass, OVERVIEW)
     assert state.state == expected
     assert "state_class" not in state.attributes
     stored = StateAttributes.shared_attrs_bytes_from_event(
-        SimpleNamespace(data={"new_state": state}), None
+        MagicMock(data={"new_state": state}), None
     )
     assert b"wem_readings" not in stored
-    return state.attributes["wem_readings"]
+    rows = state.attributes["wem_readings"]
+    assert isinstance(rows, dict)
+    return rows
 
 
 def compile_window(hass: HomeAssistant, rows: list[State]) -> dict:
@@ -1009,7 +1042,7 @@ def compile_window(hass: HomeAssistant, rows: list[State]) -> dict:
         stats = recorder.compile_statistics(
             hass, MagicMock(), start, start + timedelta(minutes=5), {}
         ).platform_stats
-    return stats[0]["stat"] if stats else {}
+    return dict(stats[0]["stat"]) if stats else {}
 
 
 @pytest.mark.usefixtures("skip_recovery_wait")
@@ -1018,15 +1051,18 @@ async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
     entry = make_wsb_entry()
     api = WemPages(asyncio.Lock())
     populate_all_wem_reports(api)
-    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    coordinator = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     platform = await add_wem_sensors(hass, coordinator, entry)
     path = Path(__file__).parents[1] / "dashboards" / "wsb-wem-de.yaml"
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config = load_yaml(str(path))
+    assert isinstance(config, dict)
     assert config["entity_id"] == OVERVIEW
     card = Template(config["content"], hass)
 
     def render() -> str:
-        return card.async_render(parse_result=False)
+        return str(card.async_render(parse_result=False))
 
     assert "26 ohne Messung" in render()
     await coordinator.async_refresh()
@@ -1046,7 +1082,7 @@ async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
     ):
         assert text.count(f"| {group} | Wert |") == 1
     freq = "sensor.wem_compressor_frequency_actual"
-    assert compile_window(hass, [hass.states.get(freq)])["mean"] == 20
+    assert compile_window(hass, [state_for(hass, freq)])["mean"] == 20
     verified = coordinator.verified_at["compressor_frequency_actual"]
     healthy = dict(api.pages)
     api.pages[HEAT_PUMP] = healthy[HEAT_PUMP].replace("20 Hz", "--")
@@ -1057,7 +1093,7 @@ async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
     assert "25 von 26 aktuell" in render()
     assert "20 Hz<br>**Veraltet**" in render()
     assert render().count("**Veraltet**") == 1
-    stale = hass.states.get(freq)
+    stale = state_for(hass, freq)
     assert stale.state == STATE_UNAVAILABLE
     assert not compile_window(hass, [stale])
     assert missing["compressor_frequency_actual"]["wem_last_verified"] == verified
@@ -1082,9 +1118,9 @@ async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
     assert render().count("**Veraltet**") == 26
     assert "—" not in render()
     eligible = [
-        hass.states.get(key)
+        state_for(hass, key)
         for key in platform.entities
-        if "state_class" in hass.states.get(key).attributes
+        if "state_class" in state_for(hass, key).attributes
         and not key.endswith("electric_heater_2_operating_hours")
     ]
     assert len(eligible) == 17
@@ -1098,7 +1134,7 @@ async def test_wem_card_and_recorder(hass: HomeAssistant) -> None:
     await display_rows(hass, "current")
     assert api.requests_sent <= 7
     assert "0 Hz" in render() and "Veraltet" not in render()
-    recovered = hass.states.get(freq)
+    recovered = state_for(hass, freq)
     later = State(
         freq,
         recovered.state,
@@ -1117,7 +1153,9 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     entry = make_wsb_entry()
     api = WemPages(asyncio.Lock())
     populate_all_wem_reports(api)
-    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    coordinator = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     platform = await add_wem_sensors(hass, coordinator, entry)
     entities = {
         sensor.field.key: sensor
@@ -1126,7 +1164,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     }
     assert not await display_rows(hass, "waiting")
     assert {
-        hass.states.get(sensor.entity_id).state for sensor in entities.values()
+        state_for(hass, sensor.entity_id).state for sensor in entities.values()
     } == {STATE_UNAVAILABLE}
 
     await coordinator.async_refresh()
@@ -1138,7 +1176,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     unverified = entities.keys() - fresh_values.keys()
     assert len(unverified) == 1
     assert all(
-        hass.states.get(entities[key].entity_id).attributes["wem_stale"] is False
+        state_for(hass, entities[key].entity_id).attributes["wem_stale"] is False
         for key in fresh_values
     )
 
@@ -1158,11 +1196,11 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     for key in dropped:
         sensor = entities[key]
         assert sensor.native_value is None
-        assert hass.states.get(sensor.entity_id).state == STATE_UNAVAILABLE
+        assert state_for(hass, sensor.entity_id).state == STATE_UNAVAILABLE
         assert partial[key]["value"] == fresh_values[key]
         assert partial[key]["wem_last_verified"] == confirmed_at[key]
         assert not initial[key]["wem_stale"]
-    flow = hass.states.get(entities["actual_flow_rate"].entity_id)
+    flow = state_for(hass, entities["actual_flow_rate"].entity_id)
     assert flow.attributes["wem_stale"] is False
     assert flow.state == "1.3"
 
@@ -1172,13 +1210,13 @@ async def test_wem_values_survive_partial_and_total_export_outages(
 
     with patch.object(api, "_request", new=fail):
         await coordinator.async_refresh()
-        assert not coordinator.last_update_success
+        assert not bool(coordinator.last_update_success)
         offline = await display_rows(hass, "stale")
         assert len(offline) == 26
         for key, value in fresh_values.items():
             sensor = entities[key]
             assert sensor.native_value is None
-            assert hass.states.get(sensor.entity_id).state == STATE_UNAVAILABLE
+            assert state_for(hass, sensor.entity_id).state == STATE_UNAVAILABLE
             assert offline[key]["value"] == (
                 1.3 if key == "actual_flow_rate" else value
             )
@@ -1186,7 +1224,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
             if key in dropped:
                 assert offline[key]["wem_last_verified"] == confirmed_at[key]
         for key in unverified:
-            assert hass.states.get(entities[key].entity_id).state == STATE_UNAVAILABLE
+            assert state_for(hass, entities[key].entity_id).state == STATE_UNAVAILABLE
 
     api.pages = healthy
     api.pages[HEATER] = info("Betriebsstunden E1", "38 h")
@@ -1197,7 +1235,7 @@ async def test_wem_values_survive_partial_and_total_export_outages(
     assert all("wem_last_verified" not in row for row in restored.values())
     assert entities["electric_heater_1_operating_hours"].native_value == 38
     for key in fresh_values:
-        state = hass.states.get(entities[key].entity_id)
+        state = state_for(hass, entities[key].entity_id)
         assert state.attributes["wem_stale"] is False
         assert "wem_last_verified" not in state.attributes
     await coordinator.async_shutdown()
@@ -1211,14 +1249,22 @@ async def test_wem_restores_native_values_from_storage(
     entry = make_wsb_entry()
     api = WemPages(asyncio.Lock())
     populate_all_wem_reports(api)
-    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    coordinator = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     platform = await add_wem_sensors(hass, coordinator, entry)
     await coordinator.async_refresh()
     confirmed_at = coordinator.verified_at.copy()
     assert len(coordinator.data) == 26
-    registry_ids = {
-        key: sensor.registry_entry.id for key, sensor in platform.entities.items()
-    }
+
+    def ids(current: EntityPlatform) -> dict[str, str]:
+        result = {}
+        for key, sensor in current.entities.items():
+            assert sensor.registry_entry is not None
+            result[key] = sensor.registry_entry.id
+        return result
+
+    registry_ids = ids(platform)
     await restore_state.async_get(hass).async_dump_states()
     await coordinator.async_shutdown()
     await platform.async_reset()
@@ -1226,19 +1272,19 @@ async def test_wem_restores_native_values_from_storage(
 
     if not same_source:
         entry = make_wsb_entry("other.example.invalid")
-    restarted = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    restarted = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     restored = await add_wem_sensors(hass, restarted, entry)
-    assert restarted.data is None
-    assert registry_ids == {
-        key: sensor.registry_entry.id for key, sensor in restored.entities.items()
-    }
+    assert getattr(restarted, "data", None) is None
+    assert registry_ids == ids(restored)
     rows = await display_rows(hass, "stale" if same_source else "waiting")
     assert len(rows) == (26 if same_source else 0)
     for key, sensor in restored.entities.items():
         if not isinstance(sensor, WsbWebifSensor):
             continue
         assert sensor.native_value is None
-        assert hass.states.get(key).state == STATE_UNAVAILABLE
+        assert state_for(hass, key).state == STATE_UNAVAILABLE
         field = sensor.field.key
         expected = coordinator.data.get(field)
         if same_source and expected is not None:
@@ -1312,9 +1358,7 @@ async def test_restart_reuses_verified_routes_within_wire_budget(
         await coordinator.async_shutdown()
         wire.clear()
         restarting = True
-        pages.pages[HEAT_PUMP] = pages.pages[HEAT_PUMP].replace(
-            "1.0 m³/h", "1.3 m³/h"
-        )
+        pages.pages[HEAT_PUMP] = pages.pages[HEAT_PUMP].replace("1.0 m³/h", "1.3 m³/h")
         restarted = WsbWebifCoordinator(hass, api, pages.lock, config_entry=entry)
         with patch.object(restarted, "_wait_for_export_render", new=wait_for_render):
             await restarted.async_refresh()
@@ -1338,7 +1382,9 @@ async def test_restart_ignores_unverified_cache(
     populate_all_wem_reports(api)
     api.pages[ROOT] = _HEADER_ONLY + api.main_menu
 
-    coordinator = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    coordinator = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     await coordinator.async_refresh()
     await coordinator.async_shutdown()
     store = wsb_route_store(hass, entry.entry_id)
@@ -1355,7 +1401,9 @@ async def test_restart_ignores_unverified_cache(
         api.pages[ROOT] = api.main_menu
 
     api.requests.clear()
-    restarted = WsbWebifCoordinator(hass, api, api.lock, config_entry=entry)
+    restarted = WsbWebifCoordinator(
+        hass, cast(WsbWebifConnection, api), api.lock, config_entry=entry
+    )
     await restarted.async_refresh()
     assert api.requests == [
         ROOT,
@@ -1371,7 +1419,9 @@ async def test_restart_ignores_unverified_cache(
 
 
 @pytest.mark.asyncio
-async def test_coordinator_serializes_refreshes_during_render_wait(tmp_path: Path) -> None:
+async def test_coordinator_serializes_refreshes_during_render_wait(
+    tmp_path: Path,
+) -> None:
     """Keep a queued manual refresh outside the current poll budget."""
     api, coordinator = await setup_wem(tmp_path)
     populate_all_wem_reports(api)
@@ -1433,8 +1483,9 @@ async def test_busy_controller_aborts_without_render_wait(tmp_path: Path) -> Non
     with patch.object(coordinator, "_wait_for_export_render") as wait:
         await coordinator.async_refresh()
     assert api.requests == [PUMP]
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
     wait.assert_not_called()
+
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("skip_recovery_wait")
@@ -1444,7 +1495,8 @@ async def test_confirmation_belongs_to_each_page(tmp_path: Path) -> None:
     api.next_response[HEATER] = _HEADER_ONLY
     start = wsb.dt_util.utcnow()
     with patch.object(
-        wsb.dt_util, "utcnow",
+        wsb.dt_util,
+        "utcnow",
         side_effect=lambda: start + timedelta(seconds=len(api.requests) * 30),
     ):
         await coordinator.async_refresh()
@@ -1454,9 +1506,10 @@ async def test_confirmation_belongs_to_each_page(tmp_path: Path) -> None:
         ("compressor_frequency_actual", 3),
         ("electric_heater_1_operating_hours", 5),
     ):
-        assert coordinator.verified_at[key] == (
-            start + timedelta(seconds=index * 30)
-        ).isoformat()
+        assert (
+            coordinator.verified_at[key]
+            == (start + timedelta(seconds=index * 30)).isoformat()
+        )
 
 
 @pytest.mark.asyncio
@@ -1468,16 +1521,19 @@ async def test_retry_confirms_only_returned_fields(tmp_path: Path) -> None:
     api.pages[HEAT_PUMP] = info("Volumenstrom", "1.2 m³/h")
     start = wsb.dt_util.utcnow()
     with patch.object(
-        wsb.dt_util, "utcnow",
+        wsb.dt_util,
+        "utcnow",
         side_effect=lambda: start + timedelta(seconds=len(api.requests) * 30),
     ):
         await coordinator.async_refresh()
     assert api.requests == [*_STANDARD_ORDER, HEAT_PUMP]
     assert coordinator.data["compressor_frequency_actual"] == 22
     assert coordinator.data["actual_flow_rate"] == 1.2
-    assert coordinator.verified_at["compressor_frequency_actual"] == (
-        start + timedelta(seconds=90)
-    ).isoformat()
-    assert coordinator.verified_at["actual_flow_rate"] == (
-        start + timedelta(seconds=150)
-    ).isoformat()
+    assert (
+        coordinator.verified_at["compressor_frequency_actual"]
+        == (start + timedelta(seconds=90)).isoformat()
+    )
+    assert (
+        coordinator.verified_at["actual_flow_rate"]
+        == (start + timedelta(seconds=150)).isoformat()
+    )

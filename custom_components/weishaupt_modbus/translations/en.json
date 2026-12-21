@@ -6,7 +6,9 @@
         "error": {
             "cannot_connect": "Failed to connect",
             "invalid_auth": "Invalid authentication",
-            "unknown": "Unexpected error"
+            "unknown": "Unexpected error",
+            "invalid_host": "Invalid hostname or IP address",
+            "invalid_mac": "Invalid MAC address"
         },
         "step": {
             "user": {
@@ -29,7 +31,7 @@
                     "Name-Topic-Prefix": "Name topic prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
-                    "enable-webif": "Enable supplemental data via WebIF (WEM Lokal)?",
+                    "enable-webif": "Enable experimental WebIf?",
                     "Poll Heizkreis 1": "Retrieve heating circuit 1?",
                     "Poll Heizkreis 2": "Retrieve heating circuit 2?",
                     "Poll Heizkreis 3": "Retrieve heating circuit 3?",
@@ -37,7 +39,10 @@
                     "Poll Heizkreis 5": "Retrieve heating circuit 5?",
                     "Poll Wärmepumpe": "Retrieve heat pump?",
                     "Poll 2. Wärmeerzeuger": "Retrieve 2nd heat source?",
-                    "Poll Statistik": "Retrieve statistics?"
+                    "Poll Statistik": "Retrieve statistics?",
+                    "host": "Host/IP address",
+                    "port": "Port",
+                    "mac": "MAC address"
                 }
             },
             "reconfigure": {
@@ -61,8 +66,29 @@
                     "Name-Topic-Prefix": "Name topic prefix",
                     "Port": "Port",
                     "Prefix": "Prefix",
-                    "enable-webif": "Enable supplemental data via WebIF (WEM Lokal)?",
+                    "enable-webif": "Enable experimental WebIf?",
                     "Use-Mockup-Data": "Use mock data for development?",
+                    "Poll Heizkreis 1": "Retrieve heating circuit 1?",
+                    "Poll Heizkreis 2": "Retrieve heating circuit 2?",
+                    "Poll Heizkreis 3": "Retrieve heating circuit 3?",
+                    "Poll Heizkreis 4": "Retrieve heating circuit 4?",
+                    "Poll Heizkreis 5": "Retrieve heating circuit 5?",
+                    "Poll Wärmepumpe": "Retrieve heat pump?",
+                    "Poll 2. Wärmeerzeuger": "Retrieve 2nd heat source?",
+                    "Poll Statistik": "Retrieve statistics?",
+                    "host": "Host/IP address",
+                    "port": "Port",
+                    "mac": "MAC address"
+                }
+            },
+            "webif": {
+                "title": "Experimental Web Interface",
+                "description": "Configure access to the local web interface (WebIF).",
+                "data": {
+                    "Use-Mockup-Data": "Use mock data for development?",
+                    "username": "Username",
+                    "password": "Password",
+                    "Web-IF-Token": "WebIF token",
                     "Poll Heizkreis 1": "Retrieve heating circuit 1?",
                     "Poll Heizkreis 2": "Retrieve heating circuit 2?",
                     "Poll Heizkreis 3": "Retrieve heating circuit 3?",
@@ -846,11 +872,239 @@
                 }
             },
             "heat_pump_pump_start_type": {
-                "name": "Pump operation mode"
+                "name": "Pump operation mode",
+                "state": {
+                    "null": "0",
+                    "eins": "1",
+                    "zwei": "2",
+                    "drei": "3",
+                    "vier": "4",
+                    "fuenf": "5",
+                    "sechs": "6",
+                    "sieben": "7",
+                    "acht": "8",
+                    "neun": "9",
+                    "zehn": "10",
+                    "elf": "11",
+                    "zwoelf": "12",
+                    "dreizehn": "13",
+                    "vierzehn": "14",
+                    "fuenfzehn": "15",
+                    "sechzehn": "16",
+                    "siebzehn": "17",
+                    "achtzehn": "18",
+                    "neunzehn": "19",
+                    "zwanzig": "20",
+                    "einundzwanzig": "21",
+                    "zweiundzwanzig": "22",
+                    "dreiundzwanzig": "23",
+                    "vierundzwanzig": "24",
+                    "fuenfundzwanzig": "25",
+                    "sechsundzwanzig": "26",
+                    "siebenundzwanzig": "27",
+                    "achtundzwanzig": "28",
+                    "neunundzwanzig": "29",
+                    "dreissig": "30",
+                    "einunddreissig": "31",
+                    "zweiunddreissig": "32",
+                    "dreiunddreissig": "33",
+                    "vierunddreissig": "34",
+                    "fuenfunddreissig": "35",
+                    "sechsunddreissig": "36",
+                    "siebenunddreissig": "37",
+                    "achtunddreissig": "38",
+                    "neununddreissig": "39",
+                    "vierzig": "40",
+                    "einundvierzig": "41",
+                    "zweiundvierzig": "42",
+                    "dreiundvierzig": "43",
+                    "vierundvierzig": "44",
+                    "fuenfundvierzig": "45",
+                    "sechsundvierzig": "46",
+                    "siebenundvierzig": "47",
+                    "achtundvierzig": "48",
+                    "neunundvierzig": "49",
+                    "fuenfzig": "50",
+                    "einundfuenfzig": "51",
+                    "zweiundfuenfzig": "52",
+                    "dreiundfuenfzig": "53",
+                    "vierundfuenfzig": "54",
+                    "fuenfundfuenfzig": "55",
+                    "sechsundfuenfzig": "56",
+                    "siebenundfuenfzig": "57",
+                    "achtundfuenfzig": "58",
+                    "neunundfuenfzig": "59",
+                    "sechzig": "60",
+                    "einundsechzig": "61",
+                    "zweiundsechzig": "62",
+                    "dreiundsechzig": "63",
+                    "vierundsechzig": "64",
+                    "fuenfundsechzig": "65",
+                    "sechsundsechzig": "66",
+                    "siebenundsechzig": "67",
+                    "achtundsechzig": "68",
+                    "neunundsechzig": "69",
+                    "siebzig": "70",
+                    "einundsiebzig": "71",
+                    "zweiundsiebzig": "72",
+                    "dreiundsiebzig": "73",
+                    "vierundsiebzig": "74",
+                    "fuenfundsiebzig": "75",
+                    "sechsundsiebzig": "76",
+                    "siebenundsiebzig": "77",
+                    "achtundsiebzig": "78",
+                    "neunundsiebzig": "79",
+                    "achtzig": "80",
+                    "einundachtzig": "81",
+                    "zweiundachtzig": "82",
+                    "dreiundachtzig": "83",
+                    "vierundachtzig": "84",
+                    "fuenfundachtzig": "85",
+                    "sechsundachtzig": "86",
+                    "siebenundachtzig": "87",
+                    "achtundachtzig": "88",
+                    "neunundachtzig": "89",
+                    "neunzig": "90",
+                    "einundneunzig": "91",
+                    "zweiundneunzig": "92",
+                    "dreiundneunzig": "93",
+                    "vierundneunzig": "94",
+                    "fuenfundneunzig": "95",
+                    "sechsundneunzig": "96",
+                    "siebenundneunzig": "97",
+                    "achtundneunzig": "98",
+                    "neunundneunzig": "99",
+                    "einhundert": "100",
+                    "einhunderteins": "101",
+                    "einhundertzwei": "102",
+                    "einhundertdrei": "103",
+                    "einhundertvier": "104",
+                    "einhundertfuenf": "105",
+                    "einhundertsechs": "106",
+                    "einhundertsieben": "107",
+                    "einhundertacht": "108",
+                    "einhundertneun": "109",
+                    "einhundertzehn": "110",
+                    "einhundertelf": "111",
+                    "einhundertzwoelf": "112",
+                    "einhundertdreizehn": "113",
+                    "einhundertvierzehn": "114",
+                    "einhundertfuenfzehn": "115",
+                    "einhundertsechzehn": "116",
+                    "einhundertsiebzehn": "117",
+                    "einhundertachtzehn": "118",
+                    "einhundertneunzehn": "119",
+                    "einhundertzwanzig": "120",
+                    "einhunderteinundzwanzig": "121",
+                    "einhundertzweiundzwanzig": "122",
+                    "einhundertdreiundzwanzig": "123",
+                    "einhundertvierundzwanzig": "124",
+                    "einhundertfuenfundzwanzig": "125",
+                    "einhundertsechsundzwanzig": "126",
+                    "einhundertsiebenundzwanzig": "127",
+                    "einhundertachtundzwanzig": "128",
+                    "einhundertneunundzwanzig": "129",
+                    "einhundertdreissig": "130",
+                    "einhunderteinunddreissig": "131",
+                    "einhundertzweiunddreissig": "132",
+                    "einhundertdreiunddreissig": "133",
+                    "einhundertvierunddreissig": "134",
+                    "einhundertfuenfunddreissig": "135",
+                    "einhundertsechsunddreissig": "136",
+                    "einhundertsiebenunddreissig": "137",
+                    "einhundertachtunddreissig": "138",
+                    "einhundertneununddreissig": "139",
+                    "einhundertvierzig": "140",
+                    "einhunderteinundvierzig": "141",
+                    "einhundertzweiundvierzig": "142",
+                    "einhundertdreiundvierzig": "143",
+                    "einhundertvierundvierzig": "144",
+                    "einhundertfuenfundvierzig": "145",
+                    "einhundertsechsundvierzig": "146",
+                    "einhundertsiebenundvierzig": "147",
+                    "einhundertachtundvierzig": "148",
+                    "einhundertneunundvierzig": "149",
+                    "einhundertfuenfzig": "150",
+                    "einhunderteinundfuenfzig": "151",
+                    "einhundertzweiundfuenfzig": "152",
+                    "einhundertdreiundfuenfzig": "153",
+                    "einhundertvierundfuenfzig": "154",
+                    "einhundertfuenfundfuenfzig": "155",
+                    "einhundertsechsundfuenfzig": "156",
+                    "einhundertsiebenundfuenfzig": "157",
+                    "einhundertachtundfuenfzig": "158",
+                    "einhundertneunundfuenfzig": "159",
+                    "einhundertsechzig": "160",
+                    "einhunderteinundsechzig": "161",
+                    "einhundertzweiundsechzig": "162",
+                    "einhundertdreiundsechzig": "163",
+                    "einhundertvierundsechzig": "164",
+                    "einhundertfuenfundsechzig": "165",
+                    "einhundertsechsundsechzig": "166",
+                    "einhundertsiebenundsechzig": "167",
+                    "einhundertachtundsechzig": "168",
+                    "einhundertneunundsechzig": "169",
+                    "einhundertsiebzig": "170",
+                    "einhunderteinundsiebzig": "171",
+                    "einhundertzweiundsiebzig": "172",
+                    "einhundertdreiundsiebzig": "173",
+                    "einhundertvierundsiebzig": "174",
+                    "einhundertfuenfundsiebzig": "175",
+                    "einhundertsechsundsiebzig": "176",
+                    "einhundertsiebenundsiebzig": "177",
+                    "einhundertachtundsiebzig": "178",
+                    "einhundertneunundsiebzig": "179",
+                    "einhundertachtzig": "180",
+                    "einhunderteinundachtzig": "181",
+                    "einhundertzweiundachtzig": "182",
+                    "einhundertdreiundachtzig": "183",
+                    "einhundertvierundachtzig": "184",
+                    "einhundertfuenfundachtzig": "185",
+                    "einhundertsechsundachtzig": "186",
+                    "einhundertsiebenundachtzig": "187",
+                    "einhundertachtundachtzig": "188",
+                    "einhundertneunundachtzig": "189",
+                    "einhundertneunzig": "190",
+                    "einhunderteinundneunzig": "191",
+                    "einhundertzweiundneunzig": "192",
+                    "einhundertdreiundneunzig": "193",
+                    "einhundertvierundneunzig": "194",
+                    "einhundertfuenfundneunzig": "195",
+                    "einhundertsechsundneunzig": "196",
+                    "einhundertsiebenundneunzig": "197",
+                    "einhundertachtundneunzig": "198",
+                    "einhundertneunundneunzig": "199",
+                    "zweihundert": "200",
+                    "minus_1": "-1",
+                    "idontknow": "-32768"
+                }
             },
             "io_select_sg_ready_1": {
                 "name": "Config. input SGR1",
                 "state": {
+                    "io_config_input_0": "SG Ready",
+                    "io_config_input_1": "Utility block",
+                    "io_config_input_10": "Heat source block HC and DHW",
+                    "io_config_input_11": "DHW standby",
+                    "io_config_input_12": "DHW lowering",
+                    "io_config_input_13": "DHW normal",
+                    "io_config_input_14": "DHW PUSH",
+                    "io_config_input_15": "Dew point monitor",
+                    "io_config_input_16": "Heating circuit … standby",
+                    "io_config_input_17": "Heating circuit … lowering",
+                    "io_config_input_18": "Heating circuit … normal",
+                    "io_config_input_19": "Heating circuit … comfort",
+                    "io_config_input_2": "Increased operation",
+                    "io_config_input_20": "2nd heat source",
+                    "io_config_input_21": "Compressor block",
+                    "io_config_input_3": "HC block",
+                    "io_config_input_4": "Heating/cooling changeover",
+                    "io_config_input_5": "Silent mode",
+                    "io_config_input_6": "Emergency stop",
+                    "io_config_input_65535": "Off",
+                    "io_config_input_7": "System standby",
+                    "io_config_input_8": "Heat source block HC",
+                    "io_config_input_9": "Heat source block DHW",
                     "io_select_sg_ready_1_0": "SG Ready",
                     "io_select_sg_ready_1_1": "Utility block",
                     "io_select_sg_ready_1_10": "Heat source block HC and DHW",
@@ -859,10 +1113,10 @@
                     "io_select_sg_ready_1_13": "DHW normal",
                     "io_select_sg_ready_1_14": "DHW PUSH",
                     "io_select_sg_ready_1_15": "Dew point monitor",
-                    "io_select_sg_ready_1_16": "Heating circuit \u2026 standby",
-                    "io_select_sg_ready_1_17": "Heating circuit \u2026 lowering",
-                    "io_select_sg_ready_1_18": "Heating circuit \u2026 normal",
-                    "io_select_sg_ready_1_19": "Heating circuit \u2026 comfort",
+                    "io_select_sg_ready_1_16": "Heating circuit … standby",
+                    "io_select_sg_ready_1_17": "Heating circuit … lowering",
+                    "io_select_sg_ready_1_18": "Heating circuit … normal",
+                    "io_select_sg_ready_1_19": "Heating circuit … comfort",
                     "io_select_sg_ready_1_2": "Increased operation",
                     "io_select_sg_ready_1_20": "2nd heat source",
                     "io_select_sg_ready_1_21": "Compressor block",
@@ -879,6 +1133,29 @@
             "io_select_sg_ready_2": {
                 "name": "Config. input SGR2",
                 "state": {
+                    "io_config_input_0": "SG Ready",
+                    "io_config_input_1": "Utility block",
+                    "io_config_input_10": "Heat source block HC and DHW",
+                    "io_config_input_11": "DHW standby",
+                    "io_config_input_12": "DHW lowering",
+                    "io_config_input_13": "DHW normal",
+                    "io_config_input_14": "DHW PUSH",
+                    "io_config_input_15": "Dew point monitor",
+                    "io_config_input_16": "Heating circuit … standby",
+                    "io_config_input_17": "Heating circuit … lowering",
+                    "io_config_input_18": "Heating circuit … normal",
+                    "io_config_input_19": "Heating circuit … comfort",
+                    "io_config_input_2": "Increased operation",
+                    "io_config_input_20": "2nd heat source",
+                    "io_config_input_21": "Compressor block",
+                    "io_config_input_3": "HC block",
+                    "io_config_input_4": "Heating/cooling changeover",
+                    "io_config_input_5": "Silent mode",
+                    "io_config_input_6": "Emergency stop",
+                    "io_config_input_65535": "Off",
+                    "io_config_input_7": "System standby",
+                    "io_config_input_8": "Heat source block HC",
+                    "io_config_input_9": "Heat source block DHW",
                     "io_select_sg_ready_2_0": "SG Ready",
                     "io_select_sg_ready_2_1": "Utility block",
                     "io_select_sg_ready_2_10": "Heat source block HC and DHW",
@@ -887,10 +1164,10 @@
                     "io_select_sg_ready_2_13": "DHW normal",
                     "io_select_sg_ready_2_14": "DHW PUSH",
                     "io_select_sg_ready_2_15": "Dew point monitor",
-                    "io_select_sg_ready_2_16": "Heating circuit \u2026 standby",
-                    "io_select_sg_ready_2_17": "Heating circuit \u2026 lowering",
-                    "io_select_sg_ready_2_18": "Heating circuit \u2026 normal",
-                    "io_select_sg_ready_2_19": "Heating circuit \u2026 comfort",
+                    "io_select_sg_ready_2_16": "Heating circuit … standby",
+                    "io_select_sg_ready_2_17": "Heating circuit … lowering",
+                    "io_select_sg_ready_2_18": "Heating circuit … normal",
+                    "io_select_sg_ready_2_19": "Heating circuit … comfort",
                     "io_select_sg_ready_2_2": "Increased operation",
                     "io_select_sg_ready_2_20": "2nd heat source",
                     "io_select_sg_ready_2_21": "Compressor block",
@@ -907,6 +1184,15 @@
             "io_select_output_h1_2": {
                 "name": "Config. output H1.2",
                 "state": {
+                    "io_config_output_0": "0",
+                    "io_config_output_1": "1",
+                    "io_config_output_2": "2",
+                    "io_config_output_3": "3",
+                    "io_config_output_4": "4",
+                    "io_config_output_5": "5",
+                    "io_config_output_6": "6",
+                    "io_config_output_65535": "65535",
+                    "io_config_output_7": "7",
                     "io_select_output_h1_2_0": "0",
                     "io_select_output_h1_2_1": "1",
                     "io_select_output_h1_2_2": "2",
@@ -921,6 +1207,15 @@
             "io_select_output_h1_3": {
                 "name": "Config. output H1.3",
                 "state": {
+                    "io_config_output_0": "0",
+                    "io_config_output_1": "1",
+                    "io_config_output_2": "2",
+                    "io_config_output_3": "3",
+                    "io_config_output_4": "4",
+                    "io_config_output_5": "5",
+                    "io_config_output_6": "6",
+                    "io_config_output_65535": "65535",
+                    "io_config_output_7": "7",
                     "io_select_output_h1_3_0": "0",
                     "io_select_output_h1_3_1": "1",
                     "io_select_output_h1_3_2": "2",
@@ -935,6 +1230,15 @@
             "io_select_output_h1_4": {
                 "name": "Config. output H1.4",
                 "state": {
+                    "io_config_output_0": "0",
+                    "io_config_output_1": "1",
+                    "io_config_output_2": "2",
+                    "io_config_output_3": "3",
+                    "io_config_output_4": "4",
+                    "io_config_output_5": "5",
+                    "io_config_output_6": "6",
+                    "io_config_output_65535": "65535",
+                    "io_config_output_7": "7",
                     "io_select_output_h1_4_0": "0",
                     "io_select_output_h1_4_1": "1",
                     "io_select_output_h1_4_2": "2",
@@ -949,6 +1253,15 @@
             "io_select_output_h1_5": {
                 "name": "Config. output H1.5",
                 "state": {
+                    "io_config_output_0": "0",
+                    "io_config_output_1": "1",
+                    "io_config_output_2": "2",
+                    "io_config_output_3": "3",
+                    "io_config_output_4": "4",
+                    "io_config_output_5": "5",
+                    "io_config_output_6": "6",
+                    "io_config_output_65535": "65535",
+                    "io_config_output_7": "7",
                     "io_select_output_h1_5_0": "0",
                     "io_select_output_h1_5_1": "1",
                     "io_select_output_h1_5_2": "2",
@@ -963,6 +1276,29 @@
             "io_select_input_de1": {
                 "name": "Config. input DE1",
                 "state": {
+                    "io_config_input_0": "SG Ready",
+                    "io_config_input_1": "Utility block",
+                    "io_config_input_10": "Heat source block HC and DHW",
+                    "io_config_input_11": "DHW standby",
+                    "io_config_input_12": "DHW lowering",
+                    "io_config_input_13": "DHW normal",
+                    "io_config_input_14": "DHW PUSH",
+                    "io_config_input_15": "Dew point monitor",
+                    "io_config_input_16": "Heating circuit … standby",
+                    "io_config_input_17": "Heating circuit … lowering",
+                    "io_config_input_18": "Heating circuit … normal",
+                    "io_config_input_19": "Heating circuit … comfort",
+                    "io_config_input_2": "Increased operation",
+                    "io_config_input_20": "2nd heat source",
+                    "io_config_input_21": "Compressor block",
+                    "io_config_input_3": "HC block",
+                    "io_config_input_4": "Heating/cooling changeover",
+                    "io_config_input_5": "Silent mode",
+                    "io_config_input_6": "Emergency stop",
+                    "io_config_input_65535": "Off",
+                    "io_config_input_7": "System standby",
+                    "io_config_input_8": "Heat source block HC",
+                    "io_config_input_9": "Heat source block DHW",
                     "io_select_input_de1_0": "SG Ready",
                     "io_select_input_de1_1": "Utility block",
                     "io_select_input_de1_10": "Heat source block HC and DHW",
@@ -971,10 +1307,10 @@
                     "io_select_input_de1_13": "DHW normal",
                     "io_select_input_de1_14": "DHW PUSH",
                     "io_select_input_de1_15": "Dew point monitor",
-                    "io_select_input_de1_16": "Heating circuit \u2026 standby",
-                    "io_select_input_de1_17": "Heating circuit \u2026 lowering",
-                    "io_select_input_de1_18": "Heating circuit \u2026 normal",
-                    "io_select_input_de1_19": "Heating circuit \u2026 comfort",
+                    "io_select_input_de1_16": "Heating circuit … standby",
+                    "io_select_input_de1_17": "Heating circuit … lowering",
+                    "io_select_input_de1_18": "Heating circuit … normal",
+                    "io_select_input_de1_19": "Heating circuit … comfort",
                     "io_select_input_de1_2": "Increased operation",
                     "io_select_input_de1_20": "2nd heat source",
                     "io_select_input_de1_21": "Compressor block",
@@ -991,6 +1327,29 @@
             "io_select_input_de2": {
                 "name": "Config. input DE2",
                 "state": {
+                    "io_config_input_0": "SG Ready",
+                    "io_config_input_1": "Utility block",
+                    "io_config_input_10": "Heat source block HC and DHW",
+                    "io_config_input_11": "DHW standby",
+                    "io_config_input_12": "DHW lowering",
+                    "io_config_input_13": "DHW normal",
+                    "io_config_input_14": "DHW PUSH",
+                    "io_config_input_15": "Dew point monitor",
+                    "io_config_input_16": "Heating circuit … standby",
+                    "io_config_input_17": "Heating circuit … lowering",
+                    "io_config_input_18": "Heating circuit … normal",
+                    "io_config_input_19": "Heating circuit … comfort",
+                    "io_config_input_2": "Increased operation",
+                    "io_config_input_20": "2nd heat source",
+                    "io_config_input_21": "Compressor block",
+                    "io_config_input_3": "HC block",
+                    "io_config_input_4": "Heating/cooling changeover",
+                    "io_config_input_5": "Silent mode",
+                    "io_config_input_6": "Emergency stop",
+                    "io_config_input_65535": "Off",
+                    "io_config_input_7": "System standby",
+                    "io_config_input_8": "Heat source block HC",
+                    "io_config_input_9": "Heat source block DHW",
                     "io_select_input_de2_0": "SG Ready",
                     "io_select_input_de2_1": "Utility block",
                     "io_select_input_de2_10": "Heat source block HC and DHW",
@@ -999,10 +1358,10 @@
                     "io_select_input_de2_13": "DHW normal",
                     "io_select_input_de2_14": "DHW PUSH",
                     "io_select_input_de2_15": "Dew point monitor",
-                    "io_select_input_de2_16": "Heating circuit \u2026 standby",
-                    "io_select_input_de2_17": "Heating circuit \u2026 lowering",
-                    "io_select_input_de2_18": "Heating circuit \u2026 normal",
-                    "io_select_input_de2_19": "Heating circuit \u2026 comfort",
+                    "io_select_input_de2_16": "Heating circuit … standby",
+                    "io_select_input_de2_17": "Heating circuit … lowering",
+                    "io_select_input_de2_18": "Heating circuit … normal",
+                    "io_select_input_de2_19": "Heating circuit … comfort",
                     "io_select_input_de2_2": "Increased operation",
                     "io_select_input_de2_20": "2nd heat source",
                     "io_select_input_de2_21": "Compressor block",
@@ -1018,90 +1377,6 @@
             }
         },
         "sensor": {
-            "wem_overview": {
-                "name": "WEM local overview",
-                "state": {
-                    "waiting": "Waiting for readings",
-                    "current": "Current",
-                    "stale": "Stale readings"
-                }
-            },
-        "heat_pump_unverified_temperature_33107": {
-            "name": "Temperature (register 33107, unverified)"
-        },
-        "heat_pump_diverter_valve_position": {
-            "name": "Diverter valve position",
-            "state": {
-                "heating_circuit": "Heating circuit",
-                "hot_water": "Hot water"
-            }
-        },
-        "heat_pump_compressor_frequency_target": {
-            "name": "Compressor frequency target"
-        },
-        "heat_pump_compressor_frequency_actual": {
-            "name": "Compressor frequency actual"
-        },
-        "heat_pump_compressor_operating_hours": {
-            "name": "Compressor operating hours"
-        },
-        "heat_pump_reported_target_temperature": {
-            "name": "Target temperature (WEM Lokal)"
-        },
-        "heat_pump_outdoor_heat_exchanger_inlet_temperature": {
-            "name": "Outdoor heat exchanger inlet (OCT)"
-        },
-        "heat_pump_outdoor_heat_exchanger_middle_temperature": {
-            "name": "Outdoor heat exchanger middle (OMT)"
-        },
-        "heat_pump_compressor_discharge_temperature": {
-            "name": "Compressor discharge temperature (CTT)"
-        },
-        "heat_pump_indoor_heat_exchanger_temperature": {
-            "name": "Indoor heat exchanger (B12)"
-        },
-        "heat_pump_indoor_refrigerant_temperature": {
-            "name": "Indoor refrigerant temperature (B8)"
-        },
-        "heat_pump_system_unit_version": {
-            "name": "System unit version (WWP-SG)"
-        },
-        "heat_pump_control_board_version": {
-            "name": "Control board version (WWP-CPU)"
-        },
-        "heat_pump_outdoor_unit_variant": {
-            "name": "Outdoor unit variant"
-        },
-        "heating_circuit_outdoor_temperature_average": {
-            "name": "Average outdoor temperature"
-        },
-        "heating_circuit_outdoor_temperature_long_term": {
-            "name": "Long-term outdoor temperature"
-        },
-        "heating_circuit_reported_supply_temperature": {
-            "name": "Supply temperature (WEM Lokal)"
-        },
-            "heat_pump_actual_flow_rate": {
-                "name": "Actual water flow (B10)"
-            },
-            "heat_pump_actual_pump_speed": {
-                "name": "Actual pump speed (M1)"
-            },
-            "heat_pump_compressor_starts": {
-                "name": "Compressor starts"
-            },
-            "heat_pump_defrost_cycles": {
-                "name": "Defrost cycles"
-            },
-            "heat_pump_heating_pump_power_setpoint": {
-                "name": "Heating pump power setpoint"
-            },
-            "heat_pump_hot_water_pump_power_setpoint": {
-                "name": "Hot water pump power setpoint"
-            },
-            "heat_pump_cooling_pump_power_setpoint": {
-                "name": "Cooling pump power setpoint"
-            },
             "statistics_defrost_energy_yesterday": {
                 "name": "Defrost energy yesterday"
             },
@@ -1117,18 +1392,6 @@
             "heating_circuit_adr31106": {
                 "name": "Adr. 31106"
             },
-            "adr311062": {
-                "name": "Adr. 311062"
-            },
-            "adr311063": {
-                "name": "Adr. 311063"
-            },
-            "adr311064": {
-                "name": "Adr. 311064"
-            },
-            "adr311065": {
-                "name": "Adr. 311065"
-            },
             "statistics_adr36801": {
                 "name": "Adr. 36801"
             },
@@ -1136,16 +1399,32 @@
                 "name": "Demand (regenerative flow)"
             },
             "io_sensor_input_output_h1_2": {
-                "name": "Input H1.2"
+                "name": "Input H1.2",
+                "state": {
+                    "io_sensor_input_output_h1_2_0": "Off",
+                    "io_sensor_input_output_h1_2_1": "On"
+                }
             },
             "io_sensor_output_h1_3": {
-                "name": "Input H1.3"
+                "name": "Input H1.3",
+                "state": {
+                    "io_sensor_output_h1_3_0": "Off",
+                    "io_sensor_output_h1_3_1": "On"
+                }
             },
             "io_sensor_output_h1_4": {
-                "name": "Input H1.4"
+                "name": "Input H1.4",
+                "state": {
+                    "io_sensor_output_h1_4_0": "Off",
+                    "io_sensor_output_h1_4_1": "On"
+                }
             },
             "io_sensor_output_h1_5": {
-                "name": "Input H1.5"
+                "name": "Input H1.5",
+                "state": {
+                    "io_sensor_output_h1_5_0": "Off",
+                    "io_sensor_output_h1_5_1": "On"
+                }
             },
             "webif_heating_circuit_outside_temperature": {
                 "name": "Outside temperature"
@@ -1479,12 +1758,12 @@
                     "system_operating_display_35": "Setback mode",
                     "system_operating_display_36": "Regenerative flow",
                     "system_operating_display_37": "Heating mode SGR",
-                    "system_operating_display_38": "Cooling mode SGR3",
                     "system_operating_display_39": "Hot water mode SGR",
+                    "system_operating_display_43": "Oil recirculation",
+                    "system_operating_display_38": "Cooling mode SGR3",
                     "system_operating_display_40": "Heating mode SGR4",
                     "system_operating_display_41": "Cooling mode SGR4",
-                    "system_operating_display_42": "Hot water mode SGR4",
-                    "system_operating_display_43": "Oil recirculation"
+                    "system_operating_display_42": "Hot water mode SGR4"
                 }
             },
             "second_heat_source_electric_heater_1_operating_hours": {
@@ -1497,6 +1776,7 @@
                 "name": "Input DE1",
                 "state": {
                     "io_sensor_input_de1_0": "Off",
+                    "io_sensor_input_de1_1": "On",
                     "sensor_input_de1_1": "On"
                 }
             },
@@ -1731,62 +2011,6 @@
             "heating_circuit5_flow_target_temperature": {
                 "name": "Target flow temperature 5"
             },
-            "sensor_input_de1": {
-                "name": "Config. input DE1",
-                "state": {
-                    "io_konf_in_0": "SG Ready",
-                    "io_konf_in_1": "Utility block",
-                    "io_konf_in_10": "Heat source block HC and DHW",
-                    "io_konf_in_11": "DHW standby",
-                    "io_konf_in_12": "DHW lowering",
-                    "io_konf_in_13": "DHW normal",
-                    "io_konf_in_14": "DHW PUSH",
-                    "io_konf_in_15": "Dew point monitor",
-                    "io_konf_in_16": "Heating circuit \u2026 standby",
-                    "io_konf_in_17": "Heating circuit \u2026 lowering",
-                    "io_konf_in_18": "Heating circuit \u2026 normal",
-                    "io_konf_in_19": "Heating circuit \u2026 comfort",
-                    "io_konf_in_2": "Increased operation",
-                    "io_konf_in_20": "2nd heat source",
-                    "io_konf_in_21": "Compressor block",
-                    "io_konf_in_3": "HC block",
-                    "io_konf_in_4": "Heating/cooling changeover",
-                    "io_konf_in_5": "Silent mode",
-                    "io_konf_in_6": "Emergency stop",
-                    "io_konf_in_65535": "Off",
-                    "io_konf_in_7": "System standby",
-                    "io_konf_in_8": "Heat source block HC",
-                    "io_konf_in_9": "Heat source block DHW"
-                }
-            },
-            "io_input_de2": {
-                "name": "Config. input DE2",
-                "state": {
-                    "io_konf_in_0": "SG Ready",
-                    "io_konf_in_1": "Utility block",
-                    "io_konf_in_10": "Heat source block HC and DHW",
-                    "io_konf_in_11": "DHW standby",
-                    "io_konf_in_12": "DHW lowering",
-                    "io_konf_in_13": "DHW normal",
-                    "io_konf_in_14": "DHW PUSH",
-                    "io_konf_in_15": "Dew point monitor",
-                    "io_konf_in_16": "Heating circuit \u2026 standby",
-                    "io_konf_in_17": "Heating circuit \u2026 lowering",
-                    "io_konf_in_18": "Heating circuit \u2026 normal",
-                    "io_konf_in_19": "Heating circuit \u2026 comfort",
-                    "io_konf_in_2": "Increased operation",
-                    "io_konf_in_20": "2nd heat source",
-                    "io_konf_in_21": "Compressor block",
-                    "io_konf_in_3": "HC block",
-                    "io_konf_in_4": "Heating/cooling changeover",
-                    "io_konf_in_5": "Silent mode",
-                    "io_konf_in_6": "Emergency stop",
-                    "io_konf_in_65535": "Off",
-                    "io_konf_in_7": "System standby",
-                    "io_konf_in_8": "Heat source block HC",
-                    "io_konf_in_9": "Heat source block DHW"
-                }
-            },
             "statistics_cooling_energy_yesterday": {
                 "name": "Cooling energy yesterday"
             },
@@ -1798,6 +2022,15 @@
             },
             "statistics_cooling_energy_month": {
                 "name": "Cooling energy month"
+            },
+            "heat_pump_heating_pump_power_setpoint": {
+                "name": "Heating pump power setpoint"
+            },
+            "heat_pump_cooling_pump_power_setpoint": {
+                "name": "Cooling pump power setpoint"
+            },
+            "heat_pump_hot_water_pump_power_setpoint": {
+                "name": "Hot water pump power setpoint"
             },
             "heat_pump_power_request": {
                 "name": "Power request"
@@ -1887,18 +2120,18 @@
                 "name": "Status E-heater 1",
                 "state": {
                     "second_heat_source_electric_heater_1_status_0": "Off",
+                    "second_heat_source_electric_heater_1_status_1": "On",
                     "w2_status_aus": "Off",
-                    "w2_status_ein": "On",
-                    "second_heat_source_electric_heater_1_status_1": "On"
+                    "w2_status_ein": "On"
                 }
             },
             "second_heat_source_electric_heater_2_status": {
                 "name": "Status E-heater 2",
                 "state": {
                     "second_heat_source_electric_heater_2_status_0": "Off",
+                    "second_heat_source_electric_heater_2_status_1": "On",
                     "w2_status_aus": "Off",
-                    "w2_status_ein": "On",
-                    "second_heat_source_electric_heater_2_status_1": "On"
+                    "w2_status_ein": "On"
                 }
             },
             "heat_pump_evaporation_temperature": {
@@ -2099,12 +2332,12 @@
                     "heat_pump_operation_35": "Setback mode",
                     "heat_pump_operation_36": "Standby",
                     "heat_pump_operation_37": "Heating SGR",
-                    "heat_pump_operation_38": "Cooling mode SGR3",
                     "heat_pump_operation_39": "Domestic hot water SGR",
+                    "heat_pump_operation_43": "Oil return",
+                    "heat_pump_operation_38": "Cooling mode SGR3",
                     "heat_pump_operation_40": "Heating mode SGR4",
                     "heat_pump_operation_41": "Cooling mode SGR4",
-                    "heat_pump_operation_42": "Hot water mode SGR4",
-                    "heat_pump_operation_43": "Oil return"
+                    "heat_pump_operation_42": "Hot water mode SGR4"
                 }
             },
             "heat_pump_fault": {
@@ -2146,6 +2379,164 @@
             },
             "domestic_hot_water_temperature": {
                 "name": "Hot water temperature"
+            },
+            "heating_circuit2_adr31106": {
+                "name": "Adr. 31106"
+            },
+            "heating_circuit3_adr31106": {
+                "name": "Adr. 31106"
+            },
+            "heating_circuit4_adr31106": {
+                "name": "Adr. 31106"
+            },
+            "heating_circuit5_adr31106": {
+                "name": "Adr. 31106"
+            },
+            "heat_pump_power_consumption": {
+                "name": "Power consumption"
+            },
+            "wem_overview": {
+                "name": "WEM local overview",
+                "state": {
+                    "waiting": "Waiting for readings",
+                    "current": "Current",
+                    "stale": "Stale readings"
+                }
+            },
+            "heat_pump_unverified_temperature_33107": {
+                "name": "Temperature (register 33107, unverified)"
+            },
+            "heat_pump_diverter_valve_position": {
+                "name": "Diverter valve position",
+                "state": {
+                    "heating_circuit": "Heating circuit",
+                    "hot_water": "Hot water"
+                }
+            },
+            "heat_pump_compressor_frequency_target": {
+                "name": "Compressor frequency target"
+            },
+            "heat_pump_compressor_frequency_actual": {
+                "name": "Compressor frequency actual"
+            },
+            "heat_pump_compressor_operating_hours": {
+                "name": "Compressor operating hours"
+            },
+            "heat_pump_reported_target_temperature": {
+                "name": "Target temperature (WEM Lokal)"
+            },
+            "heat_pump_outdoor_heat_exchanger_inlet_temperature": {
+                "name": "Outdoor heat exchanger inlet (OCT)"
+            },
+            "heat_pump_outdoor_heat_exchanger_middle_temperature": {
+                "name": "Outdoor heat exchanger middle (OMT)"
+            },
+            "heat_pump_compressor_discharge_temperature": {
+                "name": "Compressor discharge temperature (CTT)"
+            },
+            "heat_pump_indoor_heat_exchanger_temperature": {
+                "name": "Indoor heat exchanger (B12)"
+            },
+            "heat_pump_indoor_refrigerant_temperature": {
+                "name": "Indoor refrigerant temperature (B8)"
+            },
+            "heat_pump_system_unit_version": {
+                "name": "System unit version (WWP-SG)"
+            },
+            "heat_pump_control_board_version": {
+                "name": "Control board version (WWP-CPU)"
+            },
+            "heat_pump_outdoor_unit_variant": {
+                "name": "Outdoor unit variant"
+            },
+            "heating_circuit_outdoor_temperature_average": {
+                "name": "Average outdoor temperature"
+            },
+            "heating_circuit_outdoor_temperature_long_term": {
+                "name": "Long-term outdoor temperature"
+            },
+            "heating_circuit_reported_supply_temperature": {
+                "name": "Supply temperature (WEM Lokal)"
+            },
+            "heat_pump_actual_flow_rate": {
+                "name": "Actual water flow (B10)"
+            },
+            "heat_pump_actual_pump_speed": {
+                "name": "Actual pump speed (M1)"
+            },
+            "heat_pump_compressor_starts": {
+                "name": "Compressor starts"
+            },
+            "heat_pump_defrost_cycles": {
+                "name": "Defrost cycles"
+            },
+            "adr311062": {
+                "name": "Adr. 311062"
+            },
+            "adr311063": {
+                "name": "Adr. 311063"
+            },
+            "adr311064": {
+                "name": "Adr. 311064"
+            },
+            "adr311065": {
+                "name": "Adr. 311065"
+            },
+            "sensor_input_de1": {
+                "name": "Config. input DE1",
+                "state": {
+                    "io_konf_in_0": "SG Ready",
+                    "io_konf_in_1": "Utility block",
+                    "io_konf_in_10": "Heat source block HC and DHW",
+                    "io_konf_in_11": "DHW standby",
+                    "io_konf_in_12": "DHW lowering",
+                    "io_konf_in_13": "DHW normal",
+                    "io_konf_in_14": "DHW PUSH",
+                    "io_konf_in_15": "Dew point monitor",
+                    "io_konf_in_16": "Heating circuit … standby",
+                    "io_konf_in_17": "Heating circuit … lowering",
+                    "io_konf_in_18": "Heating circuit … normal",
+                    "io_konf_in_19": "Heating circuit … comfort",
+                    "io_konf_in_2": "Increased operation",
+                    "io_konf_in_20": "2nd heat source",
+                    "io_konf_in_21": "Compressor block",
+                    "io_konf_in_3": "HC block",
+                    "io_konf_in_4": "Heating/cooling changeover",
+                    "io_konf_in_5": "Silent mode",
+                    "io_konf_in_6": "Emergency stop",
+                    "io_konf_in_65535": "Off",
+                    "io_konf_in_7": "System standby",
+                    "io_konf_in_8": "Heat source block HC",
+                    "io_konf_in_9": "Heat source block DHW"
+                }
+            },
+            "io_input_de2": {
+                "name": "Config. input DE2",
+                "state": {
+                    "io_konf_in_0": "SG Ready",
+                    "io_konf_in_1": "Utility block",
+                    "io_konf_in_10": "Heat source block HC and DHW",
+                    "io_konf_in_11": "DHW standby",
+                    "io_konf_in_12": "DHW lowering",
+                    "io_konf_in_13": "DHW normal",
+                    "io_konf_in_14": "DHW PUSH",
+                    "io_konf_in_15": "Dew point monitor",
+                    "io_konf_in_16": "Heating circuit … standby",
+                    "io_konf_in_17": "Heating circuit … lowering",
+                    "io_konf_in_18": "Heating circuit … normal",
+                    "io_konf_in_19": "Heating circuit … comfort",
+                    "io_konf_in_2": "Increased operation",
+                    "io_konf_in_20": "2nd heat source",
+                    "io_konf_in_21": "Compressor block",
+                    "io_konf_in_3": "HC block",
+                    "io_konf_in_4": "Heating/cooling changeover",
+                    "io_konf_in_5": "Silent mode",
+                    "io_konf_in_6": "Emergency stop",
+                    "io_konf_in_65535": "Off",
+                    "io_konf_in_7": "System standby",
+                    "io_konf_in_8": "Heat source block HC",
+                    "io_konf_in_9": "Heat source block DHW"
+                }
             },
             "system_pv_setpoint": {
                 "name": "PV power setpoint"
@@ -2239,7 +2630,67 @@
                     "on": "On"
                 }
             }
+        },
+        "switch": {
+            "system_modbus_write_enabled": {
+                "name": "Modbus write access"
+            }
         }
     },
-    "title": "Weishaupt Heat Pump"
+    "title": "Weishaupt Heat Pump",
+    "exceptions": {
+        "write_disabled": {
+            "message": "Writing via Modbus is locked. Turn on the \"Modbus write access\" switch first."
+        },
+        "missing_mac": {
+            "message": "Heat pump MAC address is missing. Please set it via Repairs or Reconfigure."
+        },
+        "write_failed": {
+            "message": "Failed to write {target} via Modbus: {error}"
+        },
+        "modbus_update_failed": {
+            "message": "Modbus update failed: {error}"
+        },
+        "all_reports_failed": {
+            "message": "No Weishaupt report succeeded: {error}"
+        },
+        "webif_timeout": {
+            "message": "Timeout while fetching WebIF category {category}"
+        },
+        "webif_update_failed": {
+            "message": "Error fetching WebIF data: {error}"
+        }
+    },
+    "issues": {
+        "missing_mac": {
+            "title": "MAC address missing for {title}",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Enter MAC address",
+                        "description": "After upgrading to V2, \"{title}\" requires the heat pump MAC address to uniquely identify it.",
+                        "data": {
+                            "mac": "MAC address"
+                        }
+                    }
+                },
+                "error": {
+                    "invalid_mac": "Invalid MAC address",
+                    "already_configured": "Account is already configured"
+                },
+                "abort": {
+                    "entry_not_found": "Configuration entry not found"
+                }
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "scan_interval": "Poll interval (seconds)"
+                }
+            }
+        }
+    }
 }

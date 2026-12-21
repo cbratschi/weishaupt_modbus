@@ -1,37 +1,3 @@
-[project]
-name = "Weishaupt WBB"
-version = "1.0.19"
-license = "MIT"
-license-files = ["LICENSE", "LICENSE"]
-description = "HA integration lets you monitor and control your weishaupt heatpump through modbus"
-readme = "README.md"
-authors = [
-    {   name = "OStrama",  email = "none@none.com" },
-    {   name = "MadOne",   email = "none@none.com" }
-]
-keywords = ["home", "automation"]
-classifiers = [
-  "Development Status :: 5 - Production/Stable",
-  "Intended Audience :: End Users/Desktop",
-  "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
-  "Programming Language :: Python :: 3.13",
-  "Topic :: Home Automation",
-]
-requires-python = ">=3.13.2"
-dependencies = [
-  "pymodbus==3.8.3",
-  "voluptuous==0.15.2",
-  "beautifulsoup4==4.13.4",
-  "weishaupt-webif-api>=0.1.3"
-]
-
-[project.urls]
-"Homepage" = "https://github.com/OStrama/weishaupt_modbus"
-"Source Code" = "https://github.com/OStrama/weishaupt_modbus"
-"Bug Reports" = "https://github.com/OStrama/weishaupt_modbus/issues"
-"Forum" = "https://github.com/OStrama/weishaupt_modbus/discussions"
-
 [tool.pylint.MAIN]
 py-version = "3.13"
 # Use a conservative default here; 2 should speed up most setups and not hurt
@@ -181,7 +147,7 @@ disable = [
   "redefined-builtin",                 # A001
   "try-except-raise",                  # TRY302
   "unused-argument",                   # ARG001, we don't use it
-  "unused-format-string-argument",     #F507
+  "unused-format-string-argument",     # F507
   "unused-format-string-key",          # F504
   "unused-import",                     # F401
   "unused-variable",                   # F841
@@ -196,7 +162,7 @@ disable = [
   "missing-final-newline",             # W292
   "missing-function-docstring",        # D103
   "missing-module-docstring",          # D100
-  "multiple-imports",                  #E401
+  "multiple-imports",                  # E401
   "singleton-comparison",              # E711, E712
   "subprocess-run-check",              # PLW1510
   "superfluous-parens",                # UP034
@@ -207,7 +173,6 @@ disable = [
   "unnecessary-pass",                  # PIE790
   "unneeded-not",                      # SIM208
   "useless-import-alias",              # PLC0414
-  "wrong-import-order",                # I001
   "wrong-import-position",             # E402
   "comparison-of-constants",           # PLR0133
   "comparison-with-itself",            # PLR0124
@@ -329,7 +294,6 @@ enable = [
   "use-symbolic-message-instead",
 ]
 
-
 [tool.pylint.REPORTS]
 score = false
 
@@ -341,6 +305,7 @@ mixin-class-rgx = ".*[Mm]ix[Ii]n"
 
 [tool.pylint.FORMAT]
 expected-line-ending-format = "LF"
+
 [tool.pylint.EXCEPTIONS]
 overgeneral-exceptions = [
   "builtins.BaseException",
@@ -361,12 +326,6 @@ log_date_format = "%Y-%m-%d %H:%M:%S"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
-[tool.coverage.run]
-omit = [
-  "custom_components/weishaupt_modbus/modbus/weishaupt_modbus_client/*",
-  "custom_components/weishaupt_modbus/webif/*",
-]
-
 [tool.coverage.report]
 exclude_lines = [
   # Have to re-enable the standard pragma
@@ -383,6 +342,7 @@ exclude_lines = [
 
 [tool.ruff]
 required-version = ">=0.11.0"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = [
@@ -525,7 +485,6 @@ ignore = [
   "TRY003", # Avoid specifying long messages outside the exception class
   "TRY400", # Use `logging.exception` instead of `logging.error`
   # Ignored due to performance: https://github.com/charliermarsh/ruff/issues/2923
-  "UP038", # Use `X | Y` in `isinstance` call instead of `(X, Y)`
   "UP046", # Non PEP 695 generic class
   "UP047", # Non PEP 696 generic function
   "UP049", # Avoid private type parameter names
@@ -573,6 +532,7 @@ mark-parentheses = false
 "async_timeout".msg = "use asyncio.timeout instead"
 "pytz".msg = "use zoneinfo instead"
 "tests".msg = "You should not import tests"
+"__future__.annotations".msg = "It should not be needed because Home Assistant requires Python 3.14+"
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
@@ -581,11 +541,7 @@ combine-as-imports = true
 split-on-trailing-comma = false
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["SLF001"]  # Allow private member access in tests
-"custom_components/weishaupt_modbus/test_modbus.py" = ["ALL"]  # Ignore all rules for test_modbus.py
-
-# Temporary
-"tests/**" = ["PTH"]
+"tests/**" = ["SLF001"]  # Allow private member access in tests
 
 [tool.ruff.lint.mccabe]
 max-complexity = 25
@@ -595,9 +551,6 @@ property-decorators = ["propcache.api.cached_property"]
 
 [tool.mypy]
 python_version = "3.14"
-exclude = [
-  "custom_components/weishaupt_modbus/test_modbus.py",
-]
 
 # Path tracking rules
 mypy_path = "/usr/src/homeassistant"
@@ -606,7 +559,6 @@ explicit_package_bases = true
 # --- OFFICIAL HOME ASSISTANT CI STRICT CORE FLAGS ---
 show_error_codes = true
 follow_imports = "silent"
-ignore_missing_imports = true
 strict_equality = true
 warn_incomplete_stub = true
 warn_redundant_casts = true
@@ -627,3 +579,12 @@ warn_unreachable = true
 [[tool.mypy.overrides]]
 module = "homeassistant.*"
 ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = [
+  "probatio",
+  "probatio.*",
+  "pygal",
+  "pygal.*",
+]
+ignore_missing_imports = true

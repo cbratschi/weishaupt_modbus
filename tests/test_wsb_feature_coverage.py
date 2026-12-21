@@ -4,28 +4,29 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 from bs4 import BeautifulSoup
 from modbus_connection.exceptions import ModbusExceptionError
 import pytest
 
 from custom_components.weishaupt_modbus.const import CONF
-from custom_components.weishaupt_modbus.modbus.descriptions.all import get_entities
-from custom_components.weishaupt_modbus.modbus.descriptions.description import (
-    NumberDescription,
-    SelectDescription,
-    SensorDescription,
-)
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
-    Weishaupt,
-)
 from custom_components.weishaupt_modbus.webif.wsb import (
     WSB_FIELDS,
     WsbWebifCoordinator,
     _heat_pump_values,
     _hour_values,
     _pump_values,
+)
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.all import get_entities
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.description import (
+    NumberDescription,
+    SelectDescription,
+    SensorDescription,
+)
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.device import (
+    Weishaupt,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -83,8 +84,8 @@ class ReadOnlyUnit:
         return await self.read_input_registers(address, count)
 
 
-def _profile():
-    return get_entities(SimpleNamespace(data={CONF.WSB_READ_ONLY: True}))
+def _profile() -> tuple:
+    return get_entities(MagicMock(data={CONF.WSB_READ_ONLY: True}))
 
 
 def test_wsb_reads_verified_settings_and_keeps_measurements_independent() -> None:
@@ -108,7 +109,7 @@ def test_wsb_reads_verified_settings_and_keeps_measurements_independent() -> Non
         if isinstance(item, SensorDescription)
     }
 
-    def read(key):
+    def read(key: str) -> Any:
         return sensors[key].value_fn(device)
 
     async def exercise() -> None:
@@ -160,7 +161,9 @@ def test_wsb_reads_pump_setpoints_and_e1_starts_without_webif() -> None:
     """Keep pump setpoints read-only and isolate a rejected pump read."""
     unit = ReadOnlyUnit()
     device = Weishaupt(
-        unit, ("heat_pump", "wsb_pump_settings", "second_heat_source"), wsb_read_only=True
+        unit,
+        ("heat_pump", "wsb_pump_settings", "second_heat_source"),
+        wsb_read_only=True,
     )
     sensors = {
         item.key: item for item in _profile() if isinstance(item, SensorDescription)
@@ -218,9 +221,7 @@ def test_wsb_comfort_control_writes_only_the_verified_register() -> None:
             self.writes.append((address, value))
             self.words[address] = value
 
-    profile = get_entities(
-        SimpleNamespace(data={CONF.WSB_READ_ONLY: True, CONF.HK2: True})
-    )
+    profile = get_entities(MagicMock(data={CONF.WSB_READ_ONLY: True, CONF.HK2: True}))
     (control,) = (
         item
         for item in profile
@@ -279,7 +280,7 @@ def test_wsb_exposes_and_writes_only_the_documented_controls() -> None:
     class WritableUnit(ReadOnlyUnit):
         def __init__(self) -> None:
             super().__init__()
-            self.writes = []
+            self.writes: list[tuple[int, int]] = []
 
         async def write_register(self, address: int, value: int) -> None:
             self.writes.append((address, value))
@@ -308,9 +309,7 @@ def test_wsb_exposes_and_writes_only_the_documented_controls() -> None:
         "heating_circuit": "wsb_heating_circuit_settings",
         "domestic_hot_water": "wsb_hot_water_settings",
     }
-    profile = get_entities(
-        SimpleNamespace(data={CONF.WSB_READ_ONLY: True, CONF.HK2: True})
-    )
+    profile = get_entities(MagicMock(data={CONF.WSB_READ_ONLY: True, CONF.HK2: True}))
     controls = {
         (item.report_name, item.key): item
         for item in profile
@@ -339,13 +338,20 @@ def test_wsb_exposes_and_writes_only_the_documented_controls() -> None:
             (("domestic_hot_water", "lowering_temperature"), 55.0),
             (("system", "pv_setpoint"), 125.5),
         ):
+            number = controls[key]
+            assert isinstance(number, NumberDescription)
             with pytest.raises(ServiceValidationError):
-                await controls[key].set_value_fn(device, invalid)
+                await number.set_value_fn(device, invalid)
         assert unit.writes == []
         unit.words[41111] = 250
         await device.async_update()
         for key, (address, value, word) in expected.items():
-            await controls[key].set_value_fn(device, value)
+            control = controls[key]
+            if isinstance(control, NumberDescription):
+                await control.set_value_fn(device, value)
+            else:
+                assert isinstance(value, int)
+                await control.set_value_fn(device, value)
             await device.async_update()
             assert controls[key].value_fn(device) == value
             assert unit.writes[-1] == (address, word)
@@ -467,26 +473,26 @@ def test_wsb_wem_parses_advanced_values_and_rejects_ambiguous_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_wsb_unload_waits_for_active_wem_request_without_starting_another(tmp_path):
+async def test_wsb_unload_waits_for_active_wem_request_without_starting_another(
+    tmp_path: Path,
+) -> None:
     """Close the session only after an active request has left the MCU lock."""
     entered, release = asyncio.Event(), asyncio.Event()
     links = '<a href="/settings_export.html?stack=01">Info</a>'
 
-    async def request(_method, _path):
+    async def request(_method: str, _path: str) -> SimpleNamespace:
         entered.set()
         await release.wait()
         return SimpleNamespace(status_code=200, text=links)
 
-    api = SimpleNamespace(
+    api = MagicMock(
         _request=AsyncMock(side_effect=request),
         close=AsyncMock(),
         begin_poll=lambda: None,
         requests_sent=0,
         export_requests=0,
     )
-    coordinator = WsbWebifCoordinator(
-        HomeAssistant(str(tmp_path)), api, asyncio.Lock()
-    )
+    coordinator = WsbWebifCoordinator(HomeAssistant(str(tmp_path)), api, asyncio.Lock())
     refresh = asyncio.create_task(coordinator.async_refresh())
     await asyncio.wait_for(entered.wait(), timeout=1)
     closing = asyncio.create_task(coordinator.async_close())
@@ -506,13 +512,13 @@ def test_wsb_sensors_have_names_and_options_in_all_locales() -> None:
         / "weishaupt_modbus"
         / "translations"
     )
-    options = {
+    options: dict[str, tuple[str, ...] | None] = {
         (item.translation_key or f"{item.report_name}_{item.key}"): item.params.options
         for item in _profile()
         if isinstance(item, SensorDescription)
     }
     webif_options = {
-        f"{field.report}_{field.key}": [key for _, key in field.choices]
+        f"{field.report}_{field.key}": tuple(key for _, key in field.choices)
         for field in WSB_FIELDS
     }
     assert options.keys().isdisjoint(webif_options.keys())
@@ -531,4 +537,5 @@ def test_wsb_sensors_have_names_and_options_in_all_locales() -> None:
         labels = entities["sensor"]
         for key, keys in options.items():
             assert labels.get(key, {}).get("name"), (locale, key)
+            assert keys is not None
             assert set(keys) <= labels[key].get("state", {}).keys(), (locale, key)

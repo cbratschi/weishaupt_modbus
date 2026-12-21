@@ -1,7 +1,11 @@
 """Tests for Weishaupt entity platforms."""
 
+from typing import TypeVar
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from custom_components.weishaupt_modbus import number, select, sensor, switch
 from custom_components.weishaupt_modbus.modbus.descriptions.description import (
     NumberDescription,
     SelectDescription,
@@ -10,18 +14,18 @@ from custom_components.weishaupt_modbus.modbus.descriptions.description import (
 from custom_components.weishaupt_modbus.number import async_setup_entry as setup_number
 from custom_components.weishaupt_modbus.select import async_setup_entry as setup_select
 from custom_components.weishaupt_modbus.sensor import async_setup_entry as setup_sensor
-import pytest
-
 from homeassistant.core import HomeAssistant
 
+_T = TypeVar("_T")
 
-def make_description(description_type):
+
+def make_description(description_type: type[_T]) -> _T:
     """Create a description instance without requiring constructor arguments."""
     return object.__new__(description_type)
 
 
 @pytest.mark.asyncio
-async def test_number_setup(hass: HomeAssistant):
+async def test_number_setup(hass: HomeAssistant) -> None:
     """Test number entities are added."""
     config_entry = MagicMock()
     coordinator = MagicMock()
@@ -53,7 +57,7 @@ async def test_number_setup(hass: HomeAssistant):
 
 
 @pytest.mark.asyncio
-async def test_select_setup(hass: HomeAssistant):
+async def test_select_setup(hass: HomeAssistant) -> None:
     """Test select entities are added."""
     config_entry = MagicMock()
     coordinator = MagicMock()
@@ -85,13 +89,12 @@ async def test_select_setup(hass: HomeAssistant):
 
 
 @pytest.mark.asyncio
-async def test_sensor_setup(hass: HomeAssistant):
+async def test_sensor_setup(hass: HomeAssistant) -> None:
     """Test sensor entities are added."""
     config_entry = MagicMock()
     coordinator = MagicMock()
     config_entry.runtime_data.weishaupt_coordinator = coordinator
     config_entry.runtime_data.webif_coordinator = None
-    config_entry.runtime_data.wsb_coordinator = None
 
     sensor_description = make_description(SensorDescription)
     number_description = make_description(NumberDescription)
@@ -118,10 +121,9 @@ async def test_sensor_setup(hass: HomeAssistant):
     add_entities.assert_called_once_with(["sensor_entity"])
 
 
-def test_parallel_updates():
+def test_parallel_updates() -> None:
     """Test platform parallel update settings."""
-    from custom_components.weishaupt_modbus import number, select, sensor
-
     assert number.PARALLEL_UPDATES == 1
     assert select.PARALLEL_UPDATES == 1
     assert sensor.PARALLEL_UPDATES == 0
+    assert switch.PARALLEL_UPDATES == 0

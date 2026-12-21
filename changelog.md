@@ -1,3 +1,10 @@
+# 2.0.0 RC04 – WSB fork
+
+- Merge RC04 with the WSB layout, stable registry IDs and the optional WEM Lokal dashboard.
+- Apply the write switch and configurable Modbus interval to WSB entries.
+- Release the shared lock during a known standard WebIF cooldown.
+- Preserve daily statistics and isolate six WSB inputs and optional settings.
+
 # 1.0.17
 - Adjusted mapping for 41102 Anforderung Typ
 - Add PV Mode

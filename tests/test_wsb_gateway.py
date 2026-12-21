@@ -1,6 +1,7 @@
 """Offline WSB tests for Modbus gateway exceptions at the I/O inputs."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import logging
 from types import MappingProxyType, SimpleNamespace
@@ -14,14 +15,17 @@ from modbus_connection.exceptions import (
 import pytest
 
 from custom_components.weishaupt_modbus.const import CONF, CONST
-from custom_components.weishaupt_modbus.modbus.coordinator import WeishauptCoordinator
-from custom_components.weishaupt_modbus.modbus.descriptions.all import get_entities
-from custom_components.weishaupt_modbus.modbus.entities import WeishauptSensor
-from custom_components.weishaupt_modbus.modbus.weishaupt_modbus_client.model.device import (
+from custom_components.weishaupt_modbus.wsb_modbus.coordinator import (
+    WeishauptCoordinator,
+)
+from custom_components.weishaupt_modbus.wsb_modbus.descriptions.all import get_entities
+from custom_components.weishaupt_modbus.wsb_modbus.entities import WeishauptSensor
+from custom_components.weishaupt_modbus.wsb_modbus.weishaupt_modbus_client.model.device import (
     Weishaupt,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import EntityPlatform
 
 IO = {
@@ -40,10 +44,12 @@ class GatewayUnit:
     def __init__(self) -> None:
         """Set up six live WSB signals and controllable fault conditions."""
         self.words = {30003: 65535, 30004: 65535, 35103: 0x800A, 35104: 0x800B}
-        self.rejected = set()
+        self.rejected: set[int] = set()
         self.offline = False
-        self.requests = []
-        self.failure = lambda: ModbusExceptionError.from_code(10, "gateway path")
+        self.requests: list[tuple[int, int]] = []
+        self.failure: Callable[[], Exception] = lambda: ModbusExceptionError.from_code(
+            10, "gateway path"
+        )
 
     async def read_input_registers(self, address: int, count: int) -> list[int]:
         """Record the request and optionally simulate a Modbus exception."""
@@ -65,13 +71,13 @@ class GatewayUnit:
         self.requests.clear()
 
 
-def _make_coordinator(hass, unit):
+def _make_coordinator(hass: HomeAssistant, unit: GatewayUnit) -> WeishauptCoordinator:
     device = Weishaupt(unit, ("system", "io", "wsb_pump_settings"), wsb_read_only=True)
     return WeishauptCoordinator(hass, device, asyncio.Lock())
 
 
-def _make_entry():
-    entry = ConfigEntry(
+def _make_entry() -> ConfigEntry:
+    entry: ConfigEntry = ConfigEntry(
         data={CONF.WSB_READ_ONLY: True, CONF.MAC: "fixture"},
         discovery_keys=MappingProxyType({}),
         domain=CONST.DOMAIN,
@@ -88,7 +94,9 @@ def _make_entry():
     return entry
 
 
-def _io_sensors(coordinator, entry=None):
+def _io_sensors(
+    coordinator: WeishauptCoordinator, entry: ConfigEntry | None = None
+) -> dict[str, WeishauptSensor]:
     entry = entry or _make_entry()
     return {
         desc.key: WeishauptSensor(coordinator, desc, entry)
@@ -98,7 +106,7 @@ def _io_sensors(coordinator, entry=None):
 
 
 @pytest.mark.parametrize("address", IO)
-async def test_partial_gateway_error(hass, address):
+async def test_partial_gateway_error(hass: HomeAssistant, address: int) -> None:
     """A previously valid word must not leak through a partial update."""
     unit = GatewayUnit()
     coordinator = _make_coordinator(hass, unit)
@@ -113,7 +121,7 @@ async def test_partial_gateway_error(hass, address):
     unit.words[other] = 1
     await coordinator.async_refresh()
     unit.check_io()
-    assert coordinator.last_update_success
+    assert bool(coordinator.last_update_success)
     assert coordinator.data.updated == {"system", "io", "wsb_pump_settings"}
     assert len(coordinator.data.failed) == 1
     assert isinstance(
@@ -130,7 +138,7 @@ async def test_partial_gateway_error(hass, address):
     assert all(s.available and s.native_value is not None for s in sensors.values())
 
 
-async def test_startup_outage_and_recovery(hass):
+async def test_startup_outage_and_recovery(hass: HomeAssistant) -> None:
     """Recover partial, whole I/O and total outages without rebuilding the device."""
     unit = GatewayUnit()
     coordinator = _make_coordinator(hass, unit)
@@ -150,14 +158,14 @@ async def test_startup_outage_and_recovery(hass):
 
     unit.offline = True
     await coordinator.async_refresh()
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
     assert not any(s.available for s in sensors.values())
     unit.check_io()
 
     unit.offline = False
     unit.rejected.clear()
     await coordinator.async_refresh()
-    assert coordinator.last_update_success
+    assert bool(coordinator.last_update_success)
     assert not coordinator.failed_reports
     assert all(s.available for s in sensors.values())
 
@@ -171,7 +179,9 @@ async def test_startup_outage_and_recovery(hass):
         lambda: ModbusExceptionError.from_code(11, "no reply"),
     ],
 )
-async def test_other_errors_still_fail_the_report(failure):
+async def test_other_errors_still_fail_the_report(
+    failure: Callable[[], Exception],
+) -> None:
     """Only a path-unavailable response permits an incomplete I/O report."""
     unit = GatewayUnit()
     unit.failure = failure
@@ -183,7 +193,7 @@ async def test_other_errors_still_fail_the_report(failure):
     assert unit.requests[-1] == (35102, 1)
 
 
-async def test_connection_errors_propagate():
+async def test_connection_errors_propagate() -> None:
     """A failed connection stops the poll immediately."""
     unit = GatewayUnit()
     unit.failure = lambda: ModbusConnectionError("link down")
@@ -194,7 +204,7 @@ async def test_connection_errors_propagate():
     assert unit.requests[-1] == (35101, 1)
 
 
-async def test_generic_profile_unchanged():
+async def test_generic_profile_unchanged() -> None:
     """A non-WSB device retains its normal combined I/O report."""
     unit = GatewayUnit()
     unit.rejected = {35101}
@@ -204,25 +214,25 @@ async def test_generic_profile_unchanged():
     assert report.failed.keys() == {"io"}
 
 
-async def test_total_failure_at_startup(hass):
+async def test_total_failure_at_startup(hass: HomeAssistant) -> None:
     """A cold gateway outage must fail setup without pruning any inputs."""
     unit = GatewayUnit()
     unit.offline = True
     coordinator = _make_coordinator(hass, unit)
     await coordinator.async_refresh()
-    assert not coordinator.last_update_success
+    assert not bool(coordinator.last_update_success)
     assert coordinator.failed_reports.keys() == {"io", "system", "wsb_pump_settings"}
     unit.check_io()
 
     unit.offline = False
     await coordinator.async_refresh()
     unit.check_io()
-    assert coordinator.last_update_success
+    assert bool(coordinator.last_update_success)
     assert coordinator.data.complete
     assert all(s.available for s in _io_sensors(coordinator).values())
 
 
-async def test_partial_report_notifications():
+async def test_partial_report_notifications() -> None:
     """Notify once per successful poll with no previous value for a lost signal."""
     unit = GatewayUnit()
     device = Weishaupt(unit, ("io",), wsb_read_only=True)
@@ -243,7 +253,7 @@ async def test_partial_report_notifications():
     assert seen == [(None, 1), (None, 0), (0, 0)]
 
 
-async def test_gateway_error_outside_io_stays_isolated(hass):
+async def test_gateway_error_outside_io_stays_isolated(hass: HomeAssistant) -> None:
     """Partial I/O must not mask a separate settings error or a later recovery."""
     unit = GatewayUnit()
     unit.rejected = {35101, 43103}
@@ -256,7 +266,7 @@ async def test_gateway_error_outside_io_stays_isolated(hass):
     assert coordinator.data.complete
 
 
-async def test_ha_state_after_gateway_failure(hass):
+async def test_ha_state_after_gateway_failure(hass: HomeAssistant) -> None:
     """The state machine must see a gap for just the rejected field."""
     unit = GatewayUnit()
     coordinator = _make_coordinator(hass, unit)
@@ -280,8 +290,10 @@ async def test_ha_state_after_gateway_failure(hass):
     original = {s.entity_id: s.unique_id for s in sensors.values()}
     assert len(platform.entities) == 6
 
-    def state(address):
-        return hass.states.get(sensors[IO[address]].entity_id).state
+    def state(address: int) -> str:
+        current = hass.states.get(sensors[IO[address]].entity_id)
+        assert current is not None
+        return current.state
 
     assert state(35101) == "0"
     unit.rejected = {35101}

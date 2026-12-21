@@ -1,10 +1,12 @@
 """Description of Weishaupt WebIf heat pump sensors."""
 
+from homeassistant.const import EntityCategory
+
 from .description import WebifSensorDescription
 from .params import (
-    PARAMS_ENERGY,
     PARAMS_FLOW_RATE,
     PARAMS_HOURS,
+    PARAMS_INTEGER,
     PARAMS_KELVIN,
     PARAMS_PERCENTAGE,
     PARAMS_POWER,
@@ -17,11 +19,13 @@ from .params import (
 WEBIF_HEAT_PUMP: list[WebifSensorDescription] = [
     WebifSensorDescription(
         key="operating_mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
     WebifSensorDescription(
         key="fault_message",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
@@ -42,11 +46,13 @@ WEBIF_HEAT_PUMP: list[WebifSensorDescription] = [
     ),
     WebifSensorDescription(
         key="request",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
-        params=PARAMS_ENERGY,
+        params=PARAMS_TEXT,
     ),
     WebifSensorDescription(
         key="dynamic_switching_difference",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_KELVIN,
     ),
@@ -62,26 +68,31 @@ WEBIF_HEAT_PUMP: list[WebifSensorDescription] = [
     ),
     WebifSensorDescription(
         key="pump_m1_speed",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PERCENTAGE,
     ),
     WebifSensorDescription(
         key="volume_flow",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_FLOW_RATE,
     ),
     WebifSensorDescription(
         key="diverter_valve_position",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
     WebifSensorDescription(
         key="wwp_sg_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
     WebifSensorDescription(
         key="wwp_ec_wbb_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
@@ -97,128 +108,152 @@ WEBIF_HEAT_PUMP: list[WebifSensorDescription] = [
     ),
     WebifSensorDescription(
         key="expansion_valve_outdoor_unit_inlet",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="air_intake_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="heat_exchanger_outdoor_unit_outlet_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="compressor_suction_gas_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="evi_suction_gas_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="refrigerant_indoor_unit_outlet_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="oil_sump_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="discharge_gas_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="low_pressure",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PRESSURE,
     ),
     WebifSensorDescription(
         key="evaporation_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="high_pressure",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PRESSURE,
     ),
     WebifSensorDescription(
         key="condensation_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="medium_pressure",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PRESSURE,
     ),
     WebifSensorDescription(
         key="evi_saturation_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEMPERATURE,
     ),
     WebifSensorDescription(
         key="heating_superheat",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_KELVIN,
     ),
     WebifSensorDescription(
         key="heating_exv_opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PERCENTAGE,
     ),
     WebifSensorDescription(
         key="compressor_superheat",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_KELVIN,
     ),
     WebifSensorDescription(
         key="cooling_exv_opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PERCENTAGE,
     ),
     WebifSensorDescription(
         key="evi_superheat",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_KELVIN,
     ),
     WebifSensorDescription(
         key="evi_opening",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_PERCENTAGE,
     ),
     WebifSensorDescription(
         key="compressor_operating_hours",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_HOURS,
     ),
     WebifSensorDescription(
         key="compressor_switching_cycles",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
-        params=PARAMS_TEXT,
+        params=PARAMS_INTEGER,
     ),
     WebifSensorDescription(
         key="defrost_switching_cycles",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
-        params=PARAMS_TEXT,
+        params=PARAMS_INTEGER,
     ),
     WebifSensorDescription(
         key="compressor",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_RPM,
     ),
     WebifSensorDescription(
         key="outdoor_unit_variant",
+        entity_category=EntityCategory.DIAGNOSTIC,
         report_name="heat_pump",
         params=PARAMS_TEXT,
     ),
 ]
-# One thing to check next: **`request` using `PARAMS_ENERGY` looks suspicious**. The WebIF value in your mock is `"4.3"`, and from the field name `Anforderung` it may represent a power/percentage/temperature-related demand rather than energy. I would verify that before finalizing the entity definitions.
